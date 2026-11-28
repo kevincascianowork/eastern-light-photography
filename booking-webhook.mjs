@@ -189,7 +189,7 @@ async function syncContract(env,row,now,mode){
     return;
   }
   if(['declined','canceled','cancelled','expired','error'].includes(status)){await patchContract(env,row,{'Contract status':sel(status==='declined'?'Declined':state||'Not sent'),'Contract automation note':rt('REVIEW REQUIRED: SignWell document '+status+'.')});return;}
-  if(status==='draft'){
+  if(['draft','created'].includes(status)){
     // Never retry an ambiguous send automatically. Owner can inspect the stored draft.
     if(note==='Sending: review if this remains unchanged.'||note.startsWith('REVIEW REQUIRED'))return;
     if(mode==='live'&&(env.SIGNWELL_AGREEMENT_APPROVED!=='yes'||!String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim()))return;
