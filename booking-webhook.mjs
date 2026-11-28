@@ -94,7 +94,7 @@ async function sendSessionReminders(env,now=Date.now()){
  for(const row of r.results){
  try{
  const p=row.properties,start=p['Shoot date']?.date?.start,email=p['Client email']?.email,uid=getText(p['Booking UID']),label=getText(p['Session type']);
- if(!uid||!start||!validEmail(email)||!label||label.startsWith('INTERNAL PAYMENT TEST')||new Date(start)<=now)continue;
+ if(!uid||!start||!validEmail(email)||!label||label.startsWith('INTERNAL')||new Date(start)<=now)continue;
  const res=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'booking-'+uid+'-'+new Date(start).getTime()+'-'+hours},body:JSON.stringify({from:'Long Island Photo Co. <inquiry@longislandphotoco.com>',to:[email],reply_to:'inquiry@longislandphotoco.com',...reminderMessage(label,start,hours)}),signal:AbortSignal.timeout(10000)});
  if(res.ok)await notion(env,'pages/'+row.id,'PATCH',{properties:{[field]:date(new Date(now).toISOString())}});
  else console.error('Reminder email rejected',res.status);
