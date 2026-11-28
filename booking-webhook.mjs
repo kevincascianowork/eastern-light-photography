@@ -132,6 +132,7 @@ function contractData(p){
 function fingerprint(d){return JSON.stringify([d.name,d.email,d.service,d.start,d.end,d.quote,d.deposit,d.received]);}
 async function patchContract(env,row,properties){await notion(env,'pages/'+row.id,'PATCH',{properties});}
 async function syncContract(env,row,now,mode){
+ if(row.in_trash||row.archived)return;
  let p=row.properties,d=contractData(p),id=swText(p,'Contract document ID'),note=swText(p,'Contract automation note'),state=p['Contract status']?.select?.name;
  const active=['Confirmed','Rescheduled'].includes(p['Booking status']?.select?.name)&&['Deposit paid','Paid in full'].includes(p['Payment status']?.select?.name);
  const test=swText(p,'Session type').startsWith('INTERNAL CONTRACT TEST');
@@ -159,7 +160,7 @@ async function syncContract(env,row,now,mode){
   if(['declined','canceled','cancelled','expired','error'].includes(status)){await patchContract(env,row,{'Contract status':sel(status==='declined'?'Declined':state||'Not sent'),'Contract automation note':rt('REVIEW REQUIRED: SignWell document '+status+'.')});return;}
   if(status==='draft'){
     // Never retry an ambiguous send automatically. Owner can inspect the stored draft.
-    if(note==='Sending: review if this remains unchanged.')return;
+    if(note==='Sending: review if this remains unchanged.'||note.startsWith('REVIEW REQUIRED'))return;
     await patchContract(env,row,{'Contract automation note':rt('Sending: review if this remains unchanged.')});
     await signwell(env,'documents/'+id+'/send','POST',{test_mode:mode==='test',reminders:mode==='live',allow_reassign:false});
     await patchContract(env,row,{'Contract status':sel('Sent'),'Contract sent on':date(new Date(now).toISOString()),'Contract automation note':rt('Awaiting signature in SignWell.')});
@@ -203,25 +204,4 @@ export async function syncContracts(env,now=Date.now()){
 export async function sendDueReminders(env,now=Date.now()){
  const results=await Promise.allSettled([sendSessionReminders(env,now),syncContracts(env,now)]);
  for(const result of results)if(result.status==='rejected')console.error('Scheduled job failed',result.reason?.name);
-}
-
-
-export async function sendVerifiedInternalTest(request,env){
- if(request.method!=='POST'||Date.now()>1795891996449||env.SIGNWELL_MODE!=='test'||env.SIGNWELL_TEST_EMAIL!=='longislandphotoco@gmail.com')return json({ok:false},404);
- const auth=request.headers.get('Authorization')||'';if(!/^Bearer [a-f0-9]{64}$/.test(auth))return json({ok:false},403);
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(auth.slice(7)));
- if(Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')!=='162c1215d0966ed8250d30147301a1cfad637e884f306ddda97ecf1d0840cf82')return json({ok:false},403);
- try{
- const row=await notion(env,'pages/426985ec-6c41-8184-a8fc-e06ab82587c2','GET');
- if(swText(row.properties,'Booking UID')!=='internal-contract-test-20261128-02'||swText(row.properties,'Contract document ID')!=='454b637e-ef88-49b2-b3af-94dad650e7cc'||row.properties['Client email']?.email!==env.SIGNWELL_TEST_EMAIL)return json({ok:false,code:'TEST_ID_MISMATCH'},409);
- const doc=await signwell(env,'documents/454b637e-ef88-49b2-b3af-94dad650e7cc');
- const d=contractData(row.properties);
- const valid=doc.id==='454b637e-ef88-49b2-b3af-94dad650e7cc'&&doc.metadata?.test_run==='internal-contract-test-20261128-02'&&d&&doc.recipients?.length===2&&doc.recipients.every(r=>['longislandphotoco@gmail.com','longislandphotoco+photographer@gmail.com'].includes(r.email))&&row.properties['Booking status']?.select?.name==='Confirmed'&&row.properties['Payment status']?.select?.name==='Deposit paid';
- if(!valid)return json({ok:false,code:'TEST_VALIDATION_FAILED'},409);
- if(String(doc.status).toLowerCase()!=='draft'||swText(row.properties,'Contract automation note').startsWith('Sending:'))return json({ok:false,code:'ALREADY_SENT_OR_LOCKED',status:doc.status},409);
- try{await patchContract(env,row,{'Contract booking fingerprint':rt(fingerprint(d)),'Contract automation note':rt('Sending: review if this remains unchanged.')});}catch(e){return json({ok:false,stage:'notion-lock',code:/^Notion status/.test(e.message)?e.message:e.name},502);}
- try{await signwell(env,'documents/'+doc.id+'/send','POST',{test_mode:true,reminders:false,allow_reassign:false});}catch(e){return json({ok:false,stage:'signwell-send',code:/^SignWell status/.test(e.message)?e.message:e.name},502);}
- try{await patchContract(env,row,{'Contract status':sel('Sent'),'Contract sent on':date(new Date().toISOString()),'Contract automation note':rt('Awaiting signature in SignWell.')});}catch(e){return json({ok:false,stage:'notion-save',code:/^Notion status/.test(e.message)?e.message:e.name},502);}
- return json({ok:true,status:'Sent'});
- }catch(e){const safe=/^(SignWell status|Notion status) \d{3}/.test(e.message)?e.message:'network or processing error';return json({ok:false,code:safe},502);}
 }
