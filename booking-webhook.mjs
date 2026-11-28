@@ -1,5 +1,6 @@
 const DS='426985ec-6c41-81a6-906a-000b5934bc6c';
 const types={headshots:['Individual headshots','Portraits & Headshots'],'personal-branding':['Personal branding','Portraits & Headshots'],'residential-listing':['Residential listing photography','Architecture & Real Estate'],'larger-residential':['Larger residential properties','Architecture & Real Estate'],'event-coverage':['Event coverage','Events'],'commercial-half-day':['Half-day production','Commercial Photography'],consultation:['Project consultation','Other']};
+const prices={headshots:[200,50],'personal-branding':[350,100],'residential-listing':[200,50],'larger-residential':[300,75],'event-coverage':[450,100],'commercial-half-day':[950,250],consultation:[0,0]};
 const rt=v=>({rich_text:[{text:{content:String(v).slice(0,1500)}}]});
 const sel=name=>({select:{name}});
 const date=start=>({date:{start}});
@@ -32,23 +33,41 @@ export async function bookingWebhook(request,env){
  const raw=await request.text();if(raw.length>100000)return json({ok:false},413);
  if(!await signed(request,env,raw))return json({ok:false,code:'INVALID_SIGNATURE'},401);
  const event=JSON.parse(raw),p=event.payload||{},kind=event.triggerEvent;
- if(!['BOOKING_CREATED','BOOKING_RESCHEDULED','BOOKING_CANCELLED','BOOKING_CONFIRMED'].includes(kind))return json({ok:true,ignored:true});
+ if(!['BOOKING_CREATED','BOOKING_RESCHEDULED','BOOKING_CANCELLED','BOOKING_CONFIRMED','BOOKING_PAID'].includes(kind))return json({ok:true,ignored:true});
  const uid=String(p.uid||'');if(!/^[a-zA-Z0-9_-]{1,200}$/.test(uid))return json({ok:false,code:'INVALID_UID'},400);
  const old=String(p.rescheduleUid||p.rescheduledFromUid||p.rescheduleFromUid||'');
  let current=await find(env,uid);
  if(!current&&kind==='BOOKING_RESCHEDULED'&&old&&old!==uid)current=await find(env,old);
  const stamp=new Date(event.createdAt||Date.now());if(!Number.isFinite(stamp.getTime()))return json({ok:false,code:'INVALID_DATE'},400);
  const prev=current?.properties?.['Booking updated']?.date?.start;
- if(prev&&new Date(prev)>=stamp)return json({ok:true,ignored:true});
+ const paid=kind==='BOOKING_PAID';
+ if(paid&&p.status!=='ACCEPTED')return json({ok:true,ignored:true});
+ if(!paid&&prev&&new Date(prev)>=stamp)return json({ok:true,ignored:true});
  const canceled=kind==='BOOKING_CANCELLED',a=p.attendees?.[0]||{},slug=String(p.type||p.eventType?.slug||'');
- const [label,category]=types[slug]||[String(p.title||'Photography session').slice(0,150),'Other'];
+ const key=types[slug]?slug:Object.keys(types).find(k=>types[k][0].toLowerCase()===slug.toLowerCase());
+ const [label,category]=types[key]||[String(p.title||'Photography session').slice(0,150),'Other'];
  const props={'Booking UID':rt(uid),'Booking status':sel(canceled?'Canceled':kind==='BOOKING_RESCHEDULED'?'Rescheduled':'Confirmed'),'Booking updated':date(stamp.toISOString())};
+ const rate=prices[key],existingPayment=current?.properties?.['Payment status']?.select?.name;
+ if(paid){
+  // A signed accepted booking-paid notification is the payment confirmation.
+  // The configured fixed Cal.com deposit is used; never count a booking-created event as payment.
+  if(!rate||!rate[1]||!p.paymentId)return json({ok:false,code:'PAYMENT_DETAILS_REQUIRED'},400);
+  const reference=String(p.metadata?.externalId||'cal-payment-'+p.paymentId);
+  if(existingPayment==='Refunded'||existingPayment==='Paid in full'||existingPayment==='Deposit paid')return json({ok:true,ignored:true});
+  Object.assign(props,{'Deposit':{number:rate[1]},'Total received':{number:rate[1]},'Payment status':sel('Deposit paid'),'Payment reference':rt(reference),'Deposit paid on':date(stamp.toISOString())});
+  // A late payment event must not reopen a canceled booking or overwrite rescheduled details.
+  if(current){
+   delete props['Booking UID'];delete props['Booking status'];delete props['Booking updated'];
+   await notion(env,'pages/'+current.id,'PATCH',{properties:props});
+   return json({ok:true});
+  }
+ }
  if(!canceled){
  const start=new Date(p.startTime),end=new Date(p.endTime);
  if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start||!validEmail(a.email))return json({ok:false,code:'INVALID_BOOKING'},400);
  Object.assign(props,{'Shoot date':{date:{start:start.toISOString(),end:end.toISOString()}},'Client email':{email:a.email},'Client name':rt(a.name||'Client'),'Session type':rt(label),Service:sel(category)});
  if(!current||current.properties?.['Shoot date']?.date?.start!==start.toISOString())Object.assign(props,{'24h reminder sent':{date:null},'2h reminder sent':{date:null}});
- if(!current){props.Project={title:rt(label+' — '+(a.name||'Client')).rich_text};props.Stage=sel('Booked');}
+ if(!current){props.Project={title:rt(label+' — '+(a.name||'Client')).rich_text};props.Stage=sel('Booked');props['Contract status']=sel('Not sent');if(rate){props.Quote={number:rate[0]};props.Deposit={number:rate[1]};if(!paid){props['Payment status']=sel(rate[1]?'Deposit pending':'Not requested');props['Total received']={number:0};}}}
  }else{
  if(!current)return json({ok:true,ignored:true});
  if(['Planning','Booked'].includes(current.properties?.Stage?.select?.name))props.Stage=sel('Closed');
