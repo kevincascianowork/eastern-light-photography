@@ -1,3 +1,12 @@
+async function internalSignwellDiagnostic(request,env){
+ if(request.method!=='POST'||Date.now()>1795896586328||env.SIGNWELL_MODE!=='test'||env.SIGNWELL_TEST_EMAIL!=='kevincatizone@gmail.com')return respond({ok:false},404);
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.headers.get('X-Test-Token')||''));
+ if(Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')!=='e1cf409dfe6f4ec36ed94ceec3c94c7df6b5dce38a7c908a88da8e12e68449b0')return respond({ok:false},404);
+ try{const res=await fetch('https://www.signwell.com/api/v1/documents/0e9a1d25-8f2e-4c79-9f51-1f91329feffc',{headers:{'X-Api-Key':env.SIGNWELL_API_KEY,Accept:'application/json'},signal:AbortSignal.timeout(15000)});const d=await res.json();
+ if(!res.ok)return respond({ok:false,status:res.status},502);
+ return respond({ok:true,status:d.status,test_mode:d.test_mode,with_signature_page:d.with_signature_page,keys:Object.keys(d),recipients:d.recipients?.map(r=>({id:r.id,email:r.email,status:r.status,role:r.role,send_email:r.send_email,delivery_method:r.delivery_method,signed_at:r.signed_at,keys:Object.keys(r)})),fieldTypes:JSON.stringify(d.fields||[]).match(/"type":"[^"]+"/g),fieldRecipients:JSON.stringify(d.fields||[]).match(/"recipient_id":"[^"]+"/g),completed_at:d.completed_at});
+ }catch(e){return respond({ok:false,error:e.name},502);}
+}
 import {bookingWebhook,sendDueReminders} from './booking-webhook.mjs';
 const SERVICES=new Set(['Portraits & Headshots','Commercial Photography','Events','Architecture & Real Estate','Film & Creative Production','Other']);
 const respond=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -43,4 +52,4 @@ async function saveInquiry(request,env,ctx){
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }
-export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
+export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/internal-signwell-diagnostic')return internalSignwellDiagnostic(request,env);if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
