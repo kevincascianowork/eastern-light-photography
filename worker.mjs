@@ -3,7 +3,7 @@ async function internalContractRetry(request,env){
  if(request.method!=='POST'||Date.now()>1795896709815||env.SIGNWELL_MODE!=='test'||env.SIGNWELL_TEST_EMAIL!=='kevincatizone@gmail.com')return respond({ok:false},404);
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.headers.get('X-Test-Token')||''));
  if(Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')!=='c098d05894ef85ed85cb717e7e0604ebaa9ae51bc4af19c18336a81248eeeca4')return respond({ok:false},404);
- try{await syncContracts(env);return respond({ok:true});}catch(e){return respond({ok:false,error:e.message},502);}
+ try{await syncContracts(env);return respond({ok:true,version:'explicit-signature-fields'});}catch(e){return respond({ok:false,error:e.message},502);}
 }
 import {bookingWebhook,sendDueReminders} from './booking-webhook.mjs';
 const SERVICES=new Set(['Portraits & Headshots','Commercial Photography','Events','Architecture & Real Estate','Film & Creative Production','Other']);
