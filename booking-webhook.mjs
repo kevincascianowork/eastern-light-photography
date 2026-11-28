@@ -204,7 +204,8 @@ async function syncContract(env,row,now,mode){
   const termsMatch=stored.startsWith('v3:')?Boolean(finalHash&&stored===finalHash):Boolean(d&&stored===fingerprint(d));
   if(status==='completed'){
     if(state!=='Signed')await patchContract(env,row,{'Contract status':sel('Signed'),'Contract signed':date(new Date(doc.completed_at||now).toISOString()),'Contract automation note':rt('Completed in SignWell; signed PDF and audit trail retained under document ID.'),'Contract reviewed on':date(new Date(now).toISOString())});
-    if(!active||!termsMatch)await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: signed agreement retained; booking/payment terms changed. Review amendment or cancellation in SignWell.')});
+    const base=p['Invoice base received']?.number,paidBalanceMatches=final&&p['Payment status']?.select?.name==='Paid in full'&&swText(p,'Stripe invoice ID')&&Number.isFinite(base)&&base>=final.deposit&&base<=final.received&&stored===await finalFingerprint({...final,received:base});
+    if(!active||!(termsMatch||paidBalanceMatches))await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: signed agreement retained; booking/payment terms changed. Review amendment or cancellation in SignWell.')});
     return;
   }
   if(!active||!termsMatch){
@@ -268,3 +269,5 @@ export async function sendDueReminders(env,now=Date.now()){
  const results=await Promise.allSettled([sendSessionReminders(env,now),syncContracts(env,now)]);
  for(const result of results)if(result.status==='rejected')console.error('Scheduled job failed',result.reason?.name);
 }
+
+export {finalContractData,finalFingerprint};
