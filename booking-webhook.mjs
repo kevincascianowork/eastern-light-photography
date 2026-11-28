@@ -84,7 +84,7 @@ function reminderMessage(label,start,hours){
  const html='<html><body style="margin:0;background:#e3e1d4;color:#20231f;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" style="max-width:600px;background:#f5f3ed" cellpadding="0" cellspacing="0"><tr><td style="background:#20231f;color:#f5f3ed;padding:32px;text-align:center"><p style="letter-spacing:2px;font-size:11px">LONG ISLAND, NY / EST. 2026</p><h1 style="font:normal 30px Georgia,serif">LONG ISLAND PHOTO CO.</h1></td></tr><tr><td style="padding:28px"><p style="letter-spacing:2px;font-size:11px">SESSION REMINDER</p><h2 style="font:normal 32px Georgia,serif">See you soon.</h2><p>Your session is coming up in approximately '+hours+' hours.</p><div style="background:#e3e1d4;padding:20px"><strong>'+safe(label)+'</strong><p>'+safe(when)+'</p></div><p style="line-height:1.6">Please refer to your booking confirmation for location and rescheduling details. Reply to this email with any questions.</p><p>Kevin Casciano<br>Long Island Photo Co.</p></td></tr><tr><td style="background:#20231f;color:#f5f3ed;padding:20px;text-align:center"><a style="color:#f5f3ed" href="https://longislandphotoco.com">longislandphotoco.com</a></td></tr></table></td></tr></table></body></html>';
  return {subject,text,html};
 }
-export async function sendDueReminders(env,now=Date.now()){
+async function sendSessionReminders(env,now=Date.now()){
  if(!env.NOTION_TOKEN||!env.RESEND_API_KEY||!env.CAL_WEBHOOK_SECRET)return;
  for(const hours of [24,2]){
  const field=hours+'h reminder sent',upper=new Date(now+hours*3600000).toISOString(),lower=new Date(now+(hours-1)*3600000).toISOString();
@@ -103,4 +103,83 @@ export async function sendDueReminders(env,now=Date.now()){
  cursor=r.has_more?r.next_cursor:null;
  }while(cursor);
  }
+}
+
+/* SignWell contract automation. Disabled unless explicitly configured.
+   Single scheduled writer; drafts are recorded before sending; ambiguous creation
+   is parked for manual reconciliation instead of creating another document. */
+const SW='https://www.signwell.com/api/v1/';
+const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+async function signwell(env,path,method='GET',body){
+ const response=await fetch(SW+path,{method,headers:{'X-Api-Key':env.SIGNWELL_API_KEY,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw Error('SignWell status '+response.status);
+ return response.json();
+}
+const swText=(p,k)=>getText(p[k]);
+const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n);
+const contractDate=t=>new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',dateStyle:'full',timeStyle:'short'}).format(new Date(t))+' ET';
+function contractData(p){
+ const start=p['Shoot date']?.date?.start,end=p['Shoot date']?.date?.end;
+ const quote=p.Quote?.number,deposit=p.Deposit?.number,received=p['Total received']?.number;
+ const name=swText(p,'Client name'),service=swText(p,'Session type'),email=p['Client email']?.email,uid=swText(p,'Booking UID');
+ if(!uid||!name||!service||!validEmail(email)||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||Date.parse(end)<=Date.parse(start)||![quote,deposit,received].every(Number.isFinite)||quote<=0||deposit<=0||received<deposit||received>quote)return null;
+ return {uid,name,service,email,start,end,quote,deposit,received};
+}
+function fingerprint(d){return JSON.stringify([d.name,d.email,d.service,d.start,d.end,d.quote,d.deposit,d.received]);}
+async function patchContract(env,row,properties){await notion(env,'pages/'+row.id,'PATCH',{properties});}
+async function syncContract(env,row,now,mode){
+ let p=row.properties,d=contractData(p),id=swText(p,'Contract document ID'),note=swText(p,'Contract automation note'),state=p['Contract status']?.select?.name;
+ const active=['Confirmed','Rescheduled'].includes(p['Booking status']?.select?.name)&&['Deposit paid','Paid in full'].includes(p['Payment status']?.select?.name);
+ const test=swText(p,'Session type').startsWith('INTERNAL CONTRACT TEST');
+ if(mode==='test'&&(!test||p['Client email']?.email!==env.SIGNWELL_TEST_EMAIL))return;
+ if(mode==='live'&&(test||swText(p,'Session type').startsWith('INTERNAL')))return;
+ if(id){
+  if(!uuid(id))throw Error('Invalid stored contract ID');
+  const doc=await signwell(env,'documents/'+id);
+  if(doc.id!==id||doc.metadata?.notion_page_id!==row.id)throw Error('Contract identity mismatch');
+  const status=String(doc.status||'').toLowerCase();
+  if(status==='completed'){
+    if(state!=='Signed')await patchContract(env,row,{'Contract status':sel('Signed'),'Contract signed':date(new Date(doc.completed_at||now).toISOString()),'Contract automation note':rt('Completed in SignWell; signed PDF and audit trail retained under document ID.'),'Contract reviewed on':date(new Date(now).toISOString())});
+    if(!active||!d||swText(p,'Contract booking fingerprint')!==fingerprint(d))await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: signed agreement retained; booking/payment terms changed. Review amendment or cancellation in SignWell.')});
+    return;
+  }
+  if(!active||!d||swText(p,'Contract booking fingerprint')!==fingerprint(d)){
+    if(!note.startsWith('REVIEW REQUIRED'))await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: booking/payment terms changed. Do not reuse this agreement; cancel or amend it in SignWell.')});
+    return;
+  }
+  if(['declined','canceled','cancelled','expired','error'].includes(status)){await patchContract(env,row,{'Contract status':sel(status==='declined'?'Declined':state||'Not sent'),'Contract automation note':rt('REVIEW REQUIRED: SignWell document '+status+'.')});return;}
+  if(status==='draft'){
+    // Never retry an ambiguous send automatically. Owner can inspect the stored draft.
+    if(note==='Sending: review if this remains unchanged.')return;
+    await patchContract(env,row,{'Contract automation note':rt('Sending: review if this remains unchanged.')});
+    await signwell(env,'documents/'+id+'/send','POST',{test_mode:mode==='test',reminders:true,allow_reassign:false});
+    await patchContract(env,row,{'Contract status':sel('Sent'),'Contract sent on':date(new Date(now).toISOString()),'Contract automation note':rt('Awaiting signature in SignWell.')});
+  }else if(['sent','pending','viewed','in_progress'].includes(status)&&state==='Not sent'){
+    await patchContract(env,row,{'Contract status':sel('Sent'),'Contract sent on':date(new Date(now).toISOString()),'Contract automation note':rt('Awaiting signature in SignWell.')});
+  }
+  return;
+ }
+ if(!active||!d||state!=='Not sent'||note||Date.parse(d.start)<=now)return;
+ if(mode==='live'&&(!Number.isFinite(Date.parse(env.SIGNWELL_LIVE_FROM))||Date.parse(p['Deposit paid on']?.date?.start)<Date.parse(env.SIGNWELL_LIVE_FROM)||!Number.isFinite(Date.parse(p['Deposit paid on']?.date?.start))))return;
+ if(!uuid(env.SIGNWELL_TEMPLATE_ID))return;
+ const fields={client_name:d.name,client_email:d.email,service:d.service,session_start:contractDate(d.start),session_end:contractDate(d.end),quote:money(d.quote),deposit:money(d.deposit),balance:money(d.quote-d.received)};
+ await patchContract(env,row,{'Contract automation note':rt('Creating: review if this remains unchanged.')});
+ const doc=await signwell(env,'document_templates/documents','POST',{test_mode:mode==='test',draft:true,template_id:env.SIGNWELL_TEMPLATE_ID,name:'Long Island Photo Co. | '+d.service+' | '+d.name,subject:'Your photography agreement | Long Island Photo Co.',message:'Thank you for booking. Please review and sign your photography agreement before your session.',recipients:[{id:'1',placeholder_name:'Client',name:d.name,email:d.email}],template_fields:Object.entries(fields).map(([api_id,value])=>({api_id,value})),metadata:{notion_page_id:row.id,booking_uid:d.uid},allow_reassign:false});
+ if(!uuid(doc.id))throw Error('Missing document ID');
+ await patchContract(env,row,{'Contract document ID':rt(doc.id),'Contract booking fingerprint':rt(fingerprint(d)),'Contract automation note':rt('Draft created; awaiting next scheduled send.')});
+}
+export async function syncContracts(env,now=Date.now()){
+ const mode=env.SIGNWELL_MODE;
+ if(!['test','live'].includes(mode)||!env.SIGNWELL_API_KEY||!env.NOTION_TOKEN||!uuid(env.SIGNWELL_TEMPLATE_ID))return;
+ let cursor;
+ do{
+ const result=await notion(env,'data_sources/'+DS+'/query','POST',{filter:{or:[{property:'Contract document ID',rich_text:{is_not_empty:true}},{and:[{property:'Contract status',select:{equals:'Not sent'}},{property:'Payment status',select:{equals:'Deposit paid'}},{property:'Booking status',select:{does_not_equal:'Canceled'}}]}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
+ for(const row of result.results){try{await syncContract(env,row,now,mode);}catch(e){console.error('Contract sync failed',e.message?.startsWith('SignWell status')?e.message:e.name);}}
+ cursor=result.has_more?result.next_cursor:null;
+ }while(cursor);
+}
+
+export async function sendDueReminders(env,now=Date.now()){
+ const results=await Promise.allSettled([sendSessionReminders(env,now),syncContracts(env,now)]);
+ for(const result of results)if(result.status==='rejected')console.error('Scheduled job failed',result.reason?.name);
 }
