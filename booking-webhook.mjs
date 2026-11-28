@@ -1,7 +1,7 @@
 import {agreementPDF,AGREEMENT_VERSION} from './agreement.mjs';
 const DS='426985ec-6c41-81a6-906a-000b5934bc6c';
-const types={headshots:['Individual headshots','Portraits & Headshots'],'personal-branding':['Personal branding','Portraits & Headshots'],'residential-listing':['Residential listing photography','Architecture & Real Estate'],'larger-residential':['Larger residential properties','Architecture & Real Estate'],'event-coverage':['Event coverage','Events'],'commercial-half-day':['Half-day production','Commercial Photography'],consultation:['Project consultation','Other'],'internal-payment-test-8f29':['INTERNAL PAYMENT TEST — not a real session','Other']};
-const prices={headshots:[200,50],'personal-branding':[350,100],'residential-listing':[200,50],'larger-residential':[300,75],'event-coverage':[450,100],'commercial-half-day':[950,250],consultation:[0,0],'internal-payment-test-8f29':[2,1]};
+const types={headshots:['Individual headshots','Portraits & Headshots'],'personal-branding':['Personal branding','Portraits & Headshots'],'residential-listing':['Residential listing photography','Architecture & Real Estate'],'larger-residential':['Larger residential properties','Architecture & Real Estate'],'event-coverage':['Event coverage','Events'],'commercial-half-day':['Half-day production','Commercial Photography'],consultation:['Project consultation','Other'],'internal-contract-test':['INTERNAL CONTRACT TEST — Headshots','Portraits & Headshots'],'internal-payment-test-8f29':['INTERNAL PAYMENT TEST — not a real session','Other']};
+const prices={headshots:[200,50],'personal-branding':[350,100],'residential-listing':[200,50],'larger-residential':[300,75],'event-coverage':[450,100],'commercial-half-day':[950,250],consultation:[0,0],'internal-contract-test':[200,50],'internal-payment-test-8f29':[2,1]};
 const rt=v=>({rich_text:[{text:{content:String(v).slice(0,1500)}}]});
 const sel=name=>({select:{name}});
 const date=start=>({date:{start}});
@@ -46,6 +46,7 @@ export async function bookingWebhook(request,env){
  if(!paid&&prev&&new Date(prev)>=stamp)return json({ok:true,ignored:true});
  const canceled=kind==='BOOKING_CANCELLED',a=p.attendees?.[0]||{},slug=String(p.type||p.eventType?.slug||'');
  const key=types[slug]?slug:Object.keys(types).find(k=>types[k][0].toLowerCase()===slug.toLowerCase());
+ if(key==='internal-contract-test'&&(env.SIGNWELL_MODE!=='test'||a.email!==env.SIGNWELL_TEST_EMAIL))return json({ok:false,code:'TEST_ONLY'},403);
  const [label,category]=types[key]||[String(p.title||'Photography session').slice(0,150),'Other'];
  const props={'Booking UID':rt(uid),'Booking status':sel(canceled?'Canceled':kind==='BOOKING_RESCHEDULED'?'Rescheduled':'Confirmed'),'Booking updated':date(stamp.toISOString())};
  const rate=prices[key],existingPayment=current?.properties?.['Payment status']?.select?.name;
@@ -213,7 +214,8 @@ async function syncContract(env,row,now,mode){
  if(mode==='live'&&(!Number.isFinite(Date.parse(env.SIGNWELL_LIVE_FROM))||Date.parse(p['Deposit paid on']?.date?.start)<Date.parse(env.SIGNWELL_LIVE_FROM)||!Number.isFinite(Date.parse(p['Deposit paid on']?.date?.start))))return;
  const senderEmail=mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL;
  if(!validEmail(senderEmail)||senderEmail.toLowerCase()===d.email.toLowerCase())return;
- const photographerName=mode==='test'?'Kevin Casciano / Long Island Photo Co.':String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim();
+ const photographerName=String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim();
+ if(!photographerName)return;
  if(mode==='live'&&(env.SIGNWELL_AGREEMENT_APPROVED!=='yes'||!photographerName)){const msg=approvalNote('Live agreement requires owner approval and legal photographer name.');if(note!==msg)await patchContract(env,row,{'Contract automation note':rt(msg)});return;}
  let pdfBase64;
  try{pdfBase64=await agreementPDF(d,{photographer:photographerName,testMode:mode==='test'});}catch{const msg=approvalNote('PDF rendering failed; verify text characters. No contract created.');if(note!==msg)await patchContract(env,row,{'Contract automation note':rt(msg)});return;}
