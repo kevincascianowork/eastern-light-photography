@@ -1,15 +1,3 @@
-import {agreementPDF,AGREEMENT_VERSION} from './agreement.mjs';
-async function internalAgreementTest(request,env){
- if(request.method!=='POST'||Date.now()>1795893896016||env.SIGNWELL_MODE!=='test'||env.SIGNWELL_TEST_EMAIL!=='longislandphotoco@gmail.com')return respond({ok:false},404);
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.headers.get('X-Test-Token')||''));
- if(Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')!=='e3e340e0bf22710b8bcaa21d969b51c6b28bde400c4df6bad9758f0887b26db7')return respond({ok:false},404);
- const d={uid:'internal-test-v3',name:'Internal Test Client',email:env.SIGNWELL_TEST_EMAIL,service:'Headshots',start:'2026-12-27T20:00:00Z',end:'2026-12-27T21:00:00Z',quote:275,deposit:50,received:50,terms:{location:'Test Studio, Smithtown, NY',scope:'One hour in-studio portrait session',deliverables:'Five edited JPEGs',delivery_timeframe:'Private gallery within 7 days',usage_license:'Personal use, worldwide, perpetual',license_restrictions:'No resale or paid advertisements',special_agreements:'None'}};
- try{
- const pdf=await agreementPDF(d,{photographer:'Kevin Casciano / Long Island Photo Co.',testMode:true});
- const result=await fetch('https://www.signwell.com/api/v1/documents/',{method:'POST',headers:{'X-Api-Key':env.SIGNWELL_API_KEY,'Content-Type':'application/json','Accept':'application/json','X-TestMode-Enabled':'true'},body:JSON.stringify({name:'INTERNAL TEST ONLY - finalized terms PDF v3',draft:true,test_mode:true,files:[{name:'Photography Services Agreement.pdf',file_base64:pdf}],recipients:[{id:'1',name:d.name,email:d.email},{id:'2',name:'Internal Photographer',email:'longislandphotoco+photographer@gmail.com'}],with_signature_page:true,metadata:{agreement_version:AGREEMENT_VERSION,test_run:'internal-v3-draft-only'},allow_reassign:false,reminders:false}),signal:AbortSignal.timeout(20000)});
- const doc=await result.json();return respond({ok:result.ok,status:result.status,documentStatus:doc.status,id:doc.id,recipientCount:doc.recipients?.length,fieldTypes:JSON.stringify(doc.fields||[]).match(/"type":"[^"]+"/g),message:result.ok?undefined:JSON.stringify(doc).slice(0,500)},result.ok?200:502);
- }catch(e){return respond({ok:false,error:e.name},502);}
-}
 import {bookingWebhook,sendDueReminders} from './booking-webhook.mjs';
 const SERVICES=new Set(['Portraits & Headshots','Commercial Photography','Events','Architecture & Real Estate','Film & Creative Production','Other']);
 const respond=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -55,4 +43,4 @@ async function saveInquiry(request,env,ctx){
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }
-export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/internal-agreement-draft-test')return internalAgreementTest(request,env);if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
+export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
