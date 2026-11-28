@@ -1,0 +1,12 @@
+(function (C,A,L){let p=function(a,ar){a.q.push(ar);};let d=C.document;C.Cal=C.Cal||function(){let cal=C.Cal;let ar=arguments;if(!cal.loaded){cal.ns={};cal.q=cal.q||[];d.head.appendChild(d.createElement("script")).src=A;cal.loaded=true;}if(ar[0]===L){const api=function(){p(api,arguments);};const namespace=ar[1];api.q=api.q||[];if(typeof namespace==="string"){cal.ns[namespace]=cal.ns[namespace]||api;p(cal.ns[namespace],ar);p(cal,["initNamespace",namespace]);}else p(cal,ar);return;}p(cal,ar);};})(window,"https://app.cal.com/embed/embed.js","init");
+const sessions={"headshots":{"title":"Individual headshots","duration":"30 min","price":"From $250"},"personal-branding":{"title":"Personal branding","duration":"1 hour","price":"From $450"},"residential-listing":{"title":"Residential listing photography","duration":"1 hour","price":"From $225"},"larger-residential":{"title":"Larger residential properties","duration":"2 hours","price":"From $350"},"event-coverage":{"title":"Event coverage","duration":"2 hours","price":"From $550"},"commercial-half-day":{"title":"Half-day production","duration":"4 hours","price":"From $1,200"},"consultation":{"title":"Project consultation","duration":"15 min","price":"Discuss your project"}};
+const requested=new URLSearchParams(location.search).get("session");
+const slug=Object.hasOwn(sessions,requested)?requested:"headshots";
+const session=sessions[slug];
+document.getElementById("session-title").textContent=session.title;
+document.getElementById("session-meta").textContent=session.duration+" · "+session.price;
+document.getElementById("cal-fallback").href="https://cal.com/longislandphotoco/"+slug;
+document.querySelector('[data-session="'+slug+'"]').setAttribute("aria-current","true");
+Cal("init","booking",{origin:"https://app.cal.com"});
+Cal.ns.booking("inline",{elementOrSelector:"#cal-inline",calLink:"longislandphotoco/"+slug,config:{layout:"month_view",theme:"light",useSlotsViewOnSmallScreen:"true"}});
+Cal.ns.booking("ui",{theme:"light",layout:"month_view",hideEventTypeDetails:true,cssVarsPerTheme:{light:{"cal-brand":"#20231f"}}});
