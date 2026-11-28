@@ -46,7 +46,7 @@ export async function bookingWebhook(request,env){
  if(!paid&&prev&&new Date(prev)>=stamp)return json({ok:true,ignored:true});
  const canceled=kind==='BOOKING_CANCELLED',a=p.attendees?.[0]||{},slug=String(p.type||p.eventType?.slug||'');
  const key=types[slug]?slug:Object.keys(types).find(k=>types[k][0].toLowerCase()===slug.toLowerCase());
- if(key==='internal-contract-test'&&(env.SIGNWELL_MODE!=='test'||a.email!==env.SIGNWELL_TEST_EMAIL))return json({ok:false,code:'TEST_ONLY'},403);
+ if(key==='internal-payment-test-8f29'||(key==='internal-contract-test'&&(env.SIGNWELL_MODE!=='test'||a.email!==env.SIGNWELL_TEST_EMAIL)))return json({ok:true,ignored:true});
  const [label,category]=types[key]||[String(p.title||'Photography session').slice(0,150),'Other'];
  const props={'Booking UID':rt(uid),'Booking status':sel(canceled?'Canceled':kind==='BOOKING_RESCHEDULED'?'Rescheduled':'Confirmed'),'Booking updated':date(stamp.toISOString())};
  const rate=prices[key],existingPayment=current?.properties?.['Payment status']?.select?.name;
