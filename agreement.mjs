@@ -14,7 +14,7 @@ const clauses=[
  ['Delivery and contingencies','Additional revisions require written approval of price and schedule. The client should retain copies after delivery. If illness, weather, equipment failure or other events prevent performance, the parties will seek a reasonable reschedule or remedy. Nothing in this agreement waives rights that cannot legally be waived.'],
  ['Electronic signatures','By signing electronically, both parties intend to sign this agreement and consent to electronic records. Each party receives a copy of the signed agreement.']
 ];
-export async function agreementPDF(d,{photographer,testMode}){
+export async function agreementPDF(d,{photographer,testMode,withFields=false}){
  const pdf=await PDFDocument.create();pdf.setTitle('Photography Services Agreement | Long Island Photo Co.');pdf.setAuthor('Long Island Photo Co.');pdf.setSubject('Finalized project terms and photography agreement');
  const normal=await pdf.embedFont(StandardFonts.Helvetica),bold=await pdf.embedFont(StandardFonts.HelveticaBold),serif=await pdf.embedFont(StandardFonts.TimesRoman);
  const W=612,H=792,M=54,WIDTH=W-2*M;let page,y;
@@ -29,6 +29,17 @@ export async function agreementPDF(d,{photographer,testMode}){
  keep(100);heading('Agreed fees and payment');para('Total agreed project price: '+fmtMoney(d.quote)+'\nBooking deposit credited: '+fmtMoney(d.deposit)+'\nTotal received: '+fmtMoney(d.received)+'\nRemaining balance: '+fmtMoney(d.quote-d.received));
  for(const [title,body] of clauses){heading(title);para(body);}
  para('The following signing page applies to the entire agreement and finalized project terms above.',normal,10,14);
+ let signatureFields;
+ if(withFields){
+  newPage();para('Signatures',serif,24,29);para('Both parties must sign the agreement. Each signature applies to the complete project terms.');
+  const clientY=180,photographerY=340;
+  page.drawText('CLIENT SIGNATURE',{x:M,y:H-clientY+14,size:10,font:bold,color:ink});
+  page.drawText(d.name,{x:M,y:H-clientY-55,size:10,font:normal,color:muted});
+  page.drawText('PHOTOGRAPHER SIGNATURE',{x:M,y:H-photographerY+14,size:10,font:bold,color:ink});
+  page.drawText(photographer,{x:M,y:H-photographerY-55,size:10,font:normal,color:muted});
+  const pageNumber=pdf.getPageCount();
+  signatureFields=[[{api_id:'ClientSignature',type:'signature',recipient_id:'1',page:pageNumber,required:true,x:M,y:clientY,width:250,height:40},{api_id:'PhotographerSignature',type:'signature',recipient_id:'2',page:pageNumber,required:true,x:M,y:photographerY,width:250,height:40}]];
+ }
  const pages=pdf.getPages();pages.forEach((p,i)=>{p.drawLine({start:{x:M,y:39},end:{x:W-M,y:39},thickness:.6,color:rule});p.drawText('LONG ISLAND PHOTO CO.  |  '+AGREEMENT_VERSION,{x:M,y:25,size:8,font:normal,color:muted});let label='Page '+(i+1)+' of '+pages.length;p.drawText(label,{x:W-M-normal.widthOfTextAtSize(label,8),y:25,size:8,font:normal,color:muted});});
- return pdf.saveAsBase64({dataUri:false});
+ const pdfBase64=await pdf.saveAsBase64({dataUri:false});return withFields?{pdfBase64,fields:signatureFields}:pdfBase64;
 }
