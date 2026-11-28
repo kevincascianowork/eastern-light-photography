@@ -161,6 +161,18 @@ async function approvalGate(env,row,d,now){
 }
 
 async function patchContract(env,row,properties){await notion(env,'pages/'+row.id,'PATCH',{properties});}
+function requiredSigners(doc,clientEmail,senderEmail){
+ const recipients=doc.recipients||[],fields=(doc.fields||[]).flat(Infinity);
+ return recipients.length===2&&['1','2'].every((id,i)=>recipients.some(r=>String(r.id)===id&&r.email?.toLowerCase()===[clientEmail,senderEmail][i]?.toLowerCase())&&fields.some(f=>String(f.recipient_id)===id&&String(f.type).toLowerCase()==='signature'&&f.required===true));
+}
+async function sendTestInvites(env,doc,clientEmail){
+ if(env.SIGNWELL_MODE!=='test'||doc.test_mode!==true||clientEmail!==env.SIGNWELL_TEST_EMAIL||!env.RESEND_API_KEY)throw Error('Test invitation configuration missing');
+ const sender='longislandphotoco+photographer@gmail.com';
+ if(!requiredSigners(doc,clientEmail,sender))throw Error('Test signatures not verified');
+ const invite=doc.recipients.map(r=>{let url;try{url=new URL(r.signing_url);}catch{throw Error('Missing test signing URL');}if(url.protocol!=='https:'||!['signwell.com','www.signwell.com'].includes(url.hostname)||url.username||url.password)throw Error('Invalid signing URL');return {id:String(r.id),email:r.email,url:url.href};});
+ if(invite[0].url===invite[1].url)throw Error('Signing links must differ');
+ for(const r of invite){const role=r.id==='1'?'Client':'Photographer';const reply=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'test-signwell-'+doc.id+'-'+r.id},body:JSON.stringify({from:'Long Island Photo Co. <inquiry@longislandphotoco.com>',to:[r.email],reply_to:'inquiry@longislandphotoco.com',subject:'TEST ONLY | Photography agreement — '+role+' signature required',text:'This is a non-binding internal test. Sign only as the '+role.toLowerCase()+'. Your individual SignWell link: '+r.url,html:'<p>This is a non-binding internal test.</p><p>Sign only as the '+role.toLowerCase()+'.</p><p><a href="'+safe(r.url)+'">Review and sign as '+role+'</a></p>'}),signal:AbortSignal.timeout(10000)});if(!reply.ok)throw Error('Test invitation rejected '+reply.status);}
+}
 async function syncContract(env,row,now,mode){
  if(row.in_trash||row.archived)return;
  let p=row.properties,d=contractData(p),final=finalContractData(p),id=swText(p,'Contract document ID'),note=swText(p,'Contract automation note'),state=p['Contract status']?.select?.name;
@@ -195,10 +207,12 @@ async function syncContract(env,row,now,mode){
     if(note==='Sending: review if this remains unchanged.'||note.startsWith('REVIEW REQUIRED'))return;
     if(mode==='live'&&(env.SIGNWELL_AGREEMENT_APPROVED!=='yes'||!String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim()))return;
     if(doc.metadata?.agreement_version!==AGREEMENT_VERSION||!stored.startsWith('v3:')||!final||p[APPROVED]?.checkbox!==true||swText(p,APPROVAL_HASH)!==finalHash){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: draft predates approval or approval was withdrawn. Inspect and reconcile the draft before sending.'),[APPROVED]:{checkbox:false}});return;}
+    if(!requiredSigners(doc,final.email,mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL)){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: missing required signature field or incorrect recipient; no agreement sent.')});return;}
     const fresh=await notion(env,'pages/'+row.id,'GET');const freshFinal=finalContractData(fresh.properties);
     if(fresh.in_trash||fresh.archived||!freshFinal||fresh.properties[APPROVED]?.checkbox!==true||await finalFingerprint(freshFinal)!==finalHash||swText(fresh.properties,APPROVAL_HASH)!==finalHash||swText(fresh.properties,'Contract document ID')!==id||!['Confirmed','Rescheduled'].includes(fresh.properties['Booking status']?.select?.name)||!['Deposit paid','Paid in full'].includes(fresh.properties['Payment status']?.select?.name))return;
     await patchContract(env,row,{'Contract automation note':rt('Sending: review if this remains unchanged.')});
     await signwell(env,'documents/'+id+'/send','POST',{test_mode:mode==='test',reminders:mode==='live',allow_reassign:false});
+    if(mode==='test'){const sent=await signwell(env,'documents/'+id);if(['completed','canceled','cancelled','declined'].includes(String(sent.status).toLowerCase()))throw Error('Unexpected test contract status');await sendTestInvites(env,sent,final.email);}
     await patchContract(env,row,{'Contract status':sel('Sent'),'Contract sent on':date(new Date(now).toISOString()),'Contract automation note':rt('Awaiting signature in SignWell.')});
   }else if(['sent','pending','viewed','in_progress'].includes(status)&&state==='Not sent'){
     await patchContract(env,row,{'Contract status':sel('Sent'),'Contract sent on':date(new Date(now).toISOString()),'Contract automation note':rt('Awaiting signature in SignWell.')});
