@@ -1,10 +1,3 @@
-import {syncContracts} from './booking-webhook.mjs';
-async function internalContractRetry(request,env){
- if(request.method!=='POST'||Date.now()>1795896709815||env.SIGNWELL_MODE!=='test'||env.SIGNWELL_TEST_EMAIL!=='kevincatizone@gmail.com')return respond({ok:false},404);
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.headers.get('X-Test-Token')||''));
- if(Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')!=='c098d05894ef85ed85cb717e7e0604ebaa9ae51bc4af19c18336a81248eeeca4')return respond({ok:false},404);
- try{await syncContracts(env);return respond({ok:true,version:'explicit-signature-fields'});}catch(e){return respond({ok:false,error:e.message},502);}
-}
 import {bookingWebhook,sendDueReminders} from './booking-webhook.mjs';
 const SERVICES=new Set(['Portraits & Headshots','Commercial Photography','Events','Architecture & Real Estate','Film & Creative Production','Other']);
 const respond=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -50,4 +43,4 @@ async function saveInquiry(request,env,ctx){
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }
-export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/internal-contract-retry')return internalContractRetry(request,env);if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
+export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
