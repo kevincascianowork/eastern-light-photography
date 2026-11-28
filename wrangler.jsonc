@@ -16,7 +16,8 @@
   "vars": {
     "NOTION_DATA_SOURCE_ID": "426985ec-6c41-8158-b8de-000b4a4df599",
     "SIGNWELL_MODE": "test",
-    "SIGNWELL_TEST_EMAIL": "longislandphotoco@gmail.com"
+    "SIGNWELL_TEST_EMAIL": "kevincatizone@gmail.com",
+    "SIGNWELL_PHOTOGRAPHER_NAME": "Kevin Catizone-Casciano"
   },
   "ratelimits": [
     {
