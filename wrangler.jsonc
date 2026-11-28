@@ -13,10 +13,7 @@
     ],
     "html_handling": "auto-trailing-slash"
   },
-  "send_email": [
-    {
-      "name": "INQUIRY_EMAIL",
-      "destination_address": "inquiry@longislandphotoco.com"
-    }
-  ]
+  "vars": {
+    "NOTION_DATA_SOURCE_ID": "426985ec-6c41-8158-b8de-000b4a4df599"
+  }
 }
