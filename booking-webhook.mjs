@@ -253,11 +253,12 @@ async function syncContract(env,row,now,mode){
 }
 export async function syncContracts(env,now=Date.now()){
  const mode=env.SIGNWELL_MODE;
+ console.info('Contract scheduler configuration',JSON.stringify({modeTest:mode==='test',modeLive:mode==='live',signwellKeyPresent:Boolean(env.SIGNWELL_API_KEY),notionTokenPresent:Boolean(env.NOTION_TOKEN),testRecipientMatches:env.SIGNWELL_TEST_EMAIL==='kevincatizone@gmail.com',photographerNamePresent:Boolean(String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim())}));
  if(!['test','live'].includes(mode)||!env.SIGNWELL_API_KEY||!env.NOTION_TOKEN)return;
  let cursor;
  do{
  const result=await notion(env,'data_sources/'+DS+'/query','POST',{filter:{or:[{property:'Contract document ID',rich_text:{is_not_empty:true}},{property:'Payment status',select:{equals:'Deposit paid'}},{property:'Payment status',select:{equals:'Paid in full'}},{property:'Booking UID',rich_text:{equals:REAL_SIGNING_UID}}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
- for(const row of result.results){try{await syncContract(env,row,now,mode);}catch(e){const safe=e.message?.startsWith('SignWell status')?e.message:'network or processing error';console.error('Contract sync failed',safe);
+ for(const row of result.results){try{if(swText(row.properties,'Booking UID')===REAL_SIGNING_UID){const p=row.properties,f=finalContractData(p);console.info('Real signing eligibility',JSON.stringify({identityMatches:isRealSigningTest(p),paymentReady:contractPaymentReady(p),bookingReady:['Confirmed','Rescheduled'].includes(p['Booking status']?.select?.name),approved:p[APPROVED]?.checkbox===true,termsComplete:Boolean(f),fingerprintMatches:Boolean(f&&swText(p,APPROVAL_HASH)===await finalFingerprint(f)),documentExists:Boolean(swText(p,'Contract document ID')),statusNotSent:p['Contract status']?.select?.name==='Not sent',future:Date.parse(p['Shoot date']?.date?.start)>now,blockedByNote:Boolean(swText(p,'Contract automation note')&&!swText(p,'Contract automation note').startsWith('APPROVAL:'))}));}await syncContract(env,row,now,mode);}catch(e){const safe=e.message?.startsWith('SignWell status')?e.message:'network or processing error';console.error('Contract sync failed',safe);
  if(mode==='test'&&(isRealSigningTest(row.properties)||swText(row.properties,'Session type').startsWith('INTERNAL CONTRACT TEST'))&&row.properties['Client email']?.email===env.SIGNWELL_TEST_EMAIL){try{await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: '+safe+'. Check SignWell before retrying; automatic retry blocked.')});}catch{console.error('Could not persist contract diagnostic');}}}}
  cursor=result.has_more?result.next_cursor:null;
  }while(cursor);
