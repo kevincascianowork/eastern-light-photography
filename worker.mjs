@@ -43,19 +43,4 @@ async function saveInquiry(request,env,ctx){
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }
-
-// Expiring, authenticated, read-only SignWell test diagnostic. No booking/payment/contract creation.
-async function contractTestNow(request,env){
- if(request.method!=='POST'||Date.now()>1795891948731||env.SIGNWELL_MODE!=='test'||env.SIGNWELL_TEST_EMAIL!=='longislandphotoco@gmail.com')return respond({ok:false},404);
- const token=request.headers.get('Authorization')||'';if(!/^Bearer [a-f0-9]{64}$/.test(token))return respond({ok:false},403);
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token.slice(7)));
- const hash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
- if(hash!=='4ee15a3f3f8619912f3e25037ced55a734ec0a82e315d85f5aea3dfa8517b6e2')return respond({ok:false},403);
- if(!env.SIGNWELL_API_KEY||!env.SIGNWELL_TEMPLATE_ID)return respond({ok:false,code:'SIGNWELL_CONFIG_MISSING'},503);
- try{const r=await fetch('https://www.signwell.com/api/v1/document_templates/'+encodeURIComponent(env.SIGNWELL_TEMPLATE_ID),{headers:{'X-Api-Key':env.SIGNWELL_API_KEY,Accept:'application/json'},signal:AbortSignal.timeout(15000)});
- if(!r.ok)return respond({ok:false,providerStatus:r.status},502);
- const t=await r.json();const roles=Array.isArray(t.placeholders)?t.placeholders:Array.isArray(t.recipients)?t.recipients:[];
- return respond({ok:true,providerStatus:r.status,templateMatches:t.id===env.SIGNWELL_TEMPLATE_ID,roleCount:roles.length,clientRole:roles.some(x=>(x.name||x.placeholder_name)==='Client'),senderRole:roles.some(x=>(x.name||x.placeholder_name)==='Document Sender'),topLevelKeys:Object.keys(t).filter(k=>/^[a-z_]{1,40}$/.test(k))});
- }catch{return respond({ok:false,code:'SIGNWELL_CONNECTION_FAILED'},502);}
-}
-export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/internal-contract-diagnostic')return contractTestNow(request,env);if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
+export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
