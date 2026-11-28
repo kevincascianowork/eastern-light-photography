@@ -13,11 +13,12 @@ function confirmation(service){
 async function sendConfirmation(env,email,service,ip){
   // No user-authored message or name is reflected into the outbound email.
   // Require the rate-limit binding before enabling public-recipient email.
-  if(!env.CONFIRMATION_EMAIL||!env.CONFIRMATION_LIMIT)return;
+  if(!env.RESEND_API_KEY||!env.CONFIRMATION_LIMIT)return;
   try{
     const checks=await Promise.all([env.CONFIRMATION_LIMIT.limit({key:'recipient:'+email.toLowerCase()}),env.CONFIRMATION_LIMIT.limit({key:'ip:'+ip})]);
     if(checks.some(c=>!c.success))return;
-    await env.CONFIRMATION_EMAIL.send({from:{email:FROM,name:'Long Island Photo Co.'},to:email,replyTo:FROM,subject:'Your inquiry has been received | Long Island Photo Co.',...confirmation(service)});
+    const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:'Long Island Photo Co. <'+FROM+'>',to:[email],reply_to:FROM,subject:'Your inquiry has been received | Long Island Photo Co.',...confirmation(service)}),signal:AbortSignal.timeout(10000)});
+    if(!response.ok)console.error('Confirmation email rejected:',response.status);
   }catch(error){console.error('Confirmation email failed:',error?.code||error?.name);}
 }
 
