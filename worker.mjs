@@ -43,4 +43,25 @@ async function saveInquiry(request,env,ctx){
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }
-export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
+
+async function isolatedDraftTest(request,env){
+ if(request.method!=='POST'||Date.now()>1795892135784||env.SIGNWELL_MODE!=='test'||env.SIGNWELL_TEST_EMAIL!=='longislandphotoco@gmail.com')return respond({ok:false},404);
+ const auth=request.headers.get('Authorization')||'';if(!/^Bearer [a-f0-9]{64}$/.test(auth))return respond({ok:false},403);
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(auth.slice(7)));
+ if(Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')!=='6b9e97c2653d0fb9168784d189082107c0c13b8da75a93f8b675bd9beac0c640')return respond({ok:false},403);
+ // One isolated synthetic draft only. No sending, booking or payment.
+ try{
+ const headers={'X-Api-Key':env.SIGNWELL_API_KEY,'Content-Type':'application/json',Accept:'application/json','X-TestMode-Enabled':'true'};
+ const t=await fetch('https://www.signwell.com/api/v1/document_templates/'+encodeURIComponent(env.SIGNWELL_TEMPLATE_ID),{headers,signal:AbortSignal.timeout(15000)});
+ if(!t.ok)return respond({ok:false,stage:'template',status:t.status},502);
+ const template=await t.json();
+ const roles=template.placeholders||[];
+ const fields={client_name:'Internal Test Client',client_email:env.SIGNWELL_TEST_EMAIL,service:'INTERNAL TEST — Headshots',session_start:'December 27, 2026 at 3:00 PM ET',session_end:'December 27, 2026 at 4:00 PM ET',quote:'$200.00',deposit:'$50.00',balance:'$150.00'};
+ const body={test_mode:true,draft:true,template_id:env.SIGNWELL_TEMPLATE_ID,name:'INTERNAL TEST ONLY — isolated contract draft 20261128-02',recipients:[{id:'1',placeholder_name:'Client',name:'Internal Test Client',email:env.SIGNWELL_TEST_EMAIL},{id:'2',placeholder_name:'Document Sender',name:'Kevin Casciano',email:'longislandphotoco+photographer@gmail.com'}],template_fields:Object.entries(fields).map(([api_id,value])=>({api_id,value})),metadata:{test_run:'internal-contract-test-20261128-02'},allow_reassign:false};
+ const r=await fetch('https://www.signwell.com/api/v1/document_templates/documents',{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+ const j=await r.json();
+ if(!r.ok){const errors=j.errors||{};return respond({ok:false,stage:'create',status:r.status,errorKeys:Object.keys(errors).filter(x=>/^[a-z_.0-9 -]{1,80}$/i.test(x)),hints:['placeholder','recipient','email','template','field','sender'].filter(k=>JSON.stringify(errors).toLowerCase().includes(k))},502);}
+ return respond({ok:true,stage:'draft',status:r.status,id:j.id,documentStatus:j.status,recipientCount:j.recipients?.length});
+ }catch{return respond({ok:false,stage:'connection-or-response'},502);}
+}
+export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/internal-contract-draft-test')return isolatedDraftTest(request,env);if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){ctx.waitUntil(sendDueReminders(env,controller.scheduledTime));}};
