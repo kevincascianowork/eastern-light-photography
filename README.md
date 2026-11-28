@@ -1,1 +1,2 @@
-# longislandphotoco
+# Long Island Photo Co.
+Responsive static first version for Cloudflare Pages. Build command: npm run build; output: dist. Alternatively serve the repository root directly. No third-party dependencies. Placeholder imagery is sourced from Unsplash and described as illustrative, not original portfolio work. Replace with approved original photographs. The inquiry form prepares a local copy only; connect a verified email destination or backend before accepting submissions. No personal information is transmitted.
