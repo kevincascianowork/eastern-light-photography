@@ -15,5 +15,15 @@
   },
   "vars": {
     "NOTION_DATA_SOURCE_ID": "426985ec-6c41-8158-b8de-000b4a4df599"
-  }
+  },
+  "ratelimits": [
+    {
+      "name": "CONFIRMATION_LIMIT",
+      "namespace_id": "30512",
+      "simple": {
+        "limit": 3,
+        "period": 60
+      }
+    }
+  ]
 }
