@@ -204,3 +204,18 @@ export async function sendDueReminders(env,now=Date.now()){
  const results=await Promise.allSettled([sendSessionReminders(env,now),syncContracts(env,now)]);
  for(const result of results)if(result.status==='rejected')console.error('Scheduled job failed',result.reason?.name);
 }
+
+
+export async function sendVerifiedInternalTest(request,env){
+ if(request.method!=='POST'||Date.now()>1795891996449||env.SIGNWELL_MODE!=='test'||env.SIGNWELL_TEST_EMAIL!=='longislandphotoco@gmail.com')return json({ok:false},404);
+ const auth=request.headers.get('Authorization')||'';if(!/^Bearer [a-f0-9]{64}$/.test(auth))return json({ok:false},403);
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(auth.slice(7)));
+ if(Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')!=='162c1215d0966ed8250d30147301a1cfad637e884f306ddda97ecf1d0840cf82')return json({ok:false},403);
+ try{
+ const row=await notion(env,'pages/426985ec-6c41-8184-a8fc-e06ab82587c2','GET');
+ if(swText(row.properties,'Booking UID')!=='internal-contract-test-20261128-02'||swText(row.properties,'Contract document ID')!=='454b637e-ef88-49b2-b3af-94dad650e7cc'||row.properties['Client email']?.email!==env.SIGNWELL_TEST_EMAIL)return json({ok:false,code:'TEST_ID_MISMATCH'},409);
+ await syncContract(env,row,Date.now(),'test');
+ const updated=await notion(env,'pages/'+row.id,'GET');
+ return json({ok:true,status:updated.properties['Contract status']?.select?.name,note:swText(updated.properties,'Contract automation note')});
+ }catch(e){const safe=e.message?.startsWith('SignWell status')?e.message:'network or processing error';return json({ok:false,code:safe},502);}
+}
