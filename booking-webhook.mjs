@@ -112,7 +112,11 @@ const SW='https://www.signwell.com/api/v1/';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 async function signwell(env,path,method='GET',body){
  const response=await fetch(SW+path,{method,headers:{'X-Api-Key':env.SIGNWELL_API_KEY,Accept:'application/json','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});
- if(!response.ok)throw Error('SignWell status '+response.status);
+ if(!response.ok){
+  const detail=(await response.text().catch(()=>'' )).toLowerCase();
+  const hints=[['placeholder','recipient placeholder'],['recipient','recipient validation'],['template_fields','template field validation'],['api_id','field identifier'],['template','template validation'],['email','email validation']].filter(([key])=>detail.includes(key)).map(([,label])=>label);
+  throw Error('SignWell status '+response.status+(hints.length?' ('+hints.join(', ')+')':''));
+ }
  return response.json();
 }
 const swText=(p,k)=>getText(p[k]);
@@ -159,6 +163,15 @@ async function syncContract(env,row,now,mode){
   }
   return;
  }
+ if(mode==='test'&&note==='Creating: review if this remains unchanged.'&&active&&d){
+  try{
+   await signwell(env,'document_templates/'+env.SIGNWELL_TEMPLATE_ID);
+   await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: previous creation outcome unknown; template API access verified. Check SignWell for existing draft before retry.')});
+  }catch(e){
+   await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: template check failed: '+(e.message?.startsWith('SignWell status')?e.message:'network or response error')+'. Previous creation outcome unknown.')});
+  }
+  return;
+ }
  if(!active||!d||state!=='Not sent'||note||Date.parse(d.start)<=now)return;
  if(mode==='live'&&(!Number.isFinite(Date.parse(env.SIGNWELL_LIVE_FROM))||Date.parse(p['Deposit paid on']?.date?.start)<Date.parse(env.SIGNWELL_LIVE_FROM)||!Number.isFinite(Date.parse(p['Deposit paid on']?.date?.start))))return;
  if(!uuid(env.SIGNWELL_TEMPLATE_ID))return;
@@ -174,7 +187,8 @@ export async function syncContracts(env,now=Date.now()){
  let cursor;
  do{
  const result=await notion(env,'data_sources/'+DS+'/query','POST',{filter:{or:[{property:'Contract document ID',rich_text:{is_not_empty:true}},{and:[{property:'Contract status',select:{equals:'Not sent'}},{property:'Payment status',select:{equals:'Deposit paid'}},{property:'Booking status',select:{does_not_equal:'Canceled'}}]}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
- for(const row of result.results){try{await syncContract(env,row,now,mode);}catch(e){console.error('Contract sync failed',e.message?.startsWith('SignWell status')?e.message:e.name);}}
+ for(const row of result.results){try{await syncContract(env,row,now,mode);}catch(e){const safe=e.message?.startsWith('SignWell status')?e.message:'network or processing error';console.error('Contract sync failed',safe);
+ if(mode==='test'&&swText(row.properties,'Session type').startsWith('INTERNAL CONTRACT TEST')&&row.properties['Client email']?.email===env.SIGNWELL_TEST_EMAIL){try{await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: '+safe+'. Check SignWell before retrying; automatic retry blocked.')});}catch{console.error('Could not persist contract diagnostic');}}}}
  cursor=result.has_more?result.next_cursor:null;
  }while(cursor);
 }
