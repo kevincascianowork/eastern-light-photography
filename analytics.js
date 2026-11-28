@@ -28,13 +28,13 @@ document.addEventListener("click",e=>{
  }
 });
 const panel=document.createElement("section");panel.className="analytics-consent";panel.hidden=true;panel.setAttribute("aria-label","Analytics preferences");
-panel.innerHTML='<div><strong>Website analytics</strong><p>Optional Google Analytics helps us understand which pages and services are useful. We do not send inquiry details. You can change your choice anytime in the footer.</p></div><div class="analytics-actions"><button type="button" data-choice="no">Decline</button><button type="button" data-choice="yes">Allow analytics</button></div>';
-document.body.appendChild(panel);
+panel.innerHTML='<div><strong>Website analytics</strong><p>Optional analytics helps us improve the site. Inquiry details are never sent to Google Analytics.</p></div><div class="analytics-actions"><button type="button" data-choice="no">No thanks</button><button type="button" data-choice="yes">Allow analytics</button></div>';
+document.body.insertBefore(panel,document.querySelector('footer'));
 function hide(){panel.hidden=true}
 panel.addEventListener("click",e=>{
  const value=e.target.closest?.("[data-choice]")?.dataset.choice;if(!value)return;save(value);hide();
  if(value==="yes")activate();else if(active){window["ga-disable-"+ID]=true;active=false;document.cookie.split(";").forEach(c=>{const name=c.split("=")[0].trim();if(name==="_ga"||name.startsWith("_ga_")){document.cookie=name+"=; Max-Age=0; path=/";document.cookie=name+"=; Max-Age=0; path=/; domain="+location.hostname;}});location.reload();}
 });
-document.getElementById("analytics-settings")?.addEventListener("click",()=>{panel.hidden=false;panel.querySelector("button").focus()});
+document.getElementById("analytics-settings")?.addEventListener("click",()=>{panel.hidden=false;panel.scrollIntoView({block:"nearest"});panel.querySelector("button").focus({preventScroll:true})});
 if(choice()==="yes")activate();else if(choice()!=="no")panel.hidden=false;
 })();
