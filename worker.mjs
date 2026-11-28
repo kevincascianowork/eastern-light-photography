@@ -20,4 +20,4 @@ async function saveInquiry(request,env){
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }
-export default {async fetch(request,env){const path=new URL(request.url).pathname;if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env);}return env.ASSETS.fetch(request);}};
+export default {async fetch(request,env){const path=new URL(request.url).pathname;if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env);}return env.ASSETS.fetch(request);}};

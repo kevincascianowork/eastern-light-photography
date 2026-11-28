@@ -5,3 +5,5 @@
 
 /* Wide intake layout, keeping the complete native Notion form in view. */
 .contact{grid-template-columns:minmax(230px,0.65fr) minmax(0,1.65fr);gap:5%;padding:72px 6%;align-items:start}.inquiry-embed iframe{height:920px}.contact>div:first-child{padding-top:18px}@media(max-width:900px){.contact{grid-template-columns:1fr;gap:24px;padding:48px 6%}.contact>div:first-child{padding-top:0}.inquiry-embed iframe{height:940px}}@media(max-width:600px){.inquiry-embed iframe{height:990px}}
+
+.intake{min-width:0}.intake [hidden]{display:none!important}.intake-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.intake-grid>div{min-width:0;display:grid;gap:6px}.intake-wide{grid-column:1/-1}.contact:has(#custom-inquiry:not([hidden])){grid-template-columns:minmax(0,0.75fr) minmax(0,1.25fr);align-items:center}.contact #custom-inquiry .button{width:100%}.contact #custom-inquiry p{margin:0}@media(max-width:900px){.contact:has(#custom-inquiry:not([hidden])){grid-template-columns:1fr}}@media(max-width:540px){.intake-grid{grid-template-columns:1fr}}
