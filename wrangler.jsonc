@@ -15,7 +15,8 @@
   },
   "send_email": [
     {
-      "name": "EMAIL"
+      "name": "INQUIRY_EMAIL",
+      "destination_address": "inquiry@longislandphotoco.com"
     }
   ]
 }
