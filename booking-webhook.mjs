@@ -214,8 +214,7 @@ export async function sendVerifiedInternalTest(request,env){
  try{
  const row=await notion(env,'pages/426985ec-6c41-8184-a8fc-e06ab82587c2','GET');
  if(swText(row.properties,'Booking UID')!=='internal-contract-test-20261128-02'||swText(row.properties,'Contract document ID')!=='454b637e-ef88-49b2-b3af-94dad650e7cc'||row.properties['Client email']?.email!==env.SIGNWELL_TEST_EMAIL)return json({ok:false,code:'TEST_ID_MISMATCH'},409);
- await syncContract(env,row,Date.now(),'test');
- const updated=await notion(env,'pages/'+row.id,'GET');
- return json({ok:true,status:updated.properties['Contract status']?.select?.name,note:swText(updated.properties,'Contract automation note')});
- }catch(e){const safe=e.message?.startsWith('SignWell status')?e.message:'network or processing error';return json({ok:false,code:safe},502);}
+ const doc=await signwell(env,'documents/454b637e-ef88-49b2-b3af-94dad650e7cc');
+ return json({ok:true,docIdMatches:doc.id==='454b637e-ef88-49b2-b3af-94dad650e7cc',documentStatus:doc.status,metadataType:typeof doc.metadata,metadataTestMatches:doc.metadata?.test_run==='internal-contract-test-20261128-02',metadataKeys:Object.keys(doc.metadata||{}),rowValid:!!contractData(row.properties),notionStatus:row.properties['Contract status']?.select?.name,recipientCount:doc.recipients?.length});
+ }catch(e){const safe=/^(SignWell status|Notion status) \d{3}/.test(e.message)?e.message:'network or processing error';return json({ok:false,code:safe},502);}
 }
