@@ -1,6 +1,6 @@
 const DS='426985ec-6c41-81a6-906a-000b5934bc6c';
-const types={headshots:['Individual headshots','Portraits & Headshots'],'personal-branding':['Personal branding','Portraits & Headshots'],'residential-listing':['Residential listing photography','Architecture & Real Estate'],'larger-residential':['Larger residential properties','Architecture & Real Estate'],'event-coverage':['Event coverage','Events'],'commercial-half-day':['Half-day production','Commercial Photography'],consultation:['Project consultation','Other']};
-const prices={headshots:[200,50],'personal-branding':[350,100],'residential-listing':[200,50],'larger-residential':[300,75],'event-coverage':[450,100],'commercial-half-day':[950,250],consultation:[0,0]};
+const types={headshots:['Individual headshots','Portraits & Headshots'],'personal-branding':['Personal branding','Portraits & Headshots'],'residential-listing':['Residential listing photography','Architecture & Real Estate'],'larger-residential':['Larger residential properties','Architecture & Real Estate'],'event-coverage':['Event coverage','Events'],'commercial-half-day':['Half-day production','Commercial Photography'],consultation:['Project consultation','Other'],'internal-payment-test-8f29':['INTERNAL PAYMENT TEST — not a real session','Other']};
+const prices={headshots:[200,50],'personal-branding':[350,100],'residential-listing':[200,50],'larger-residential':[300,75],'event-coverage':[450,100],'commercial-half-day':[950,250],consultation:[0,0],'internal-payment-test-8f29':[2,1]};
 const rt=v=>({rich_text:[{text:{content:String(v).slice(0,1500)}}]});
 const sel=name=>({select:{name}});
 const date=start=>({date:{start}});
@@ -94,7 +94,7 @@ export async function sendDueReminders(env,now=Date.now()){
  for(const row of r.results){
  try{
  const p=row.properties,start=p['Shoot date']?.date?.start,email=p['Client email']?.email,uid=getText(p['Booking UID']),label=getText(p['Session type']);
- if(!uid||!start||!validEmail(email)||!label||new Date(start)<=now)continue;
+ if(!uid||!start||!validEmail(email)||!label||label.startsWith('INTERNAL PAYMENT TEST')||new Date(start)<=now)continue;
  const res=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'booking-'+uid+'-'+new Date(start).getTime()+'-'+hours},body:JSON.stringify({from:'Long Island Photo Co. <inquiry@longislandphotoco.com>',to:[email],reply_to:'inquiry@longislandphotoco.com',...reminderMessage(label,start,hours)}),signal:AbortSignal.timeout(10000)});
  if(res.ok)await notion(env,'pages/'+row.id,'PATCH',{properties:{[field]:date(new Date(now).toISOString())}});
  else console.error('Reminder email rejected',res.status);
