@@ -76,27 +76,48 @@ async function readJson(req){if(!req.headers.get('Content-Type')?.startsWith('ap
 async function hmac(env,value){const k=await crypto.subtle.importKey('raw',enc.encode(env.PORTAL_AUTH_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);return hex(await crypto.subtle.sign('HMAC',k,enc.encode(value)))}
 const eq=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<a.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0};
 async function rate(env,key){return (await env.AUTH_LIMIT.limit({key})).success}
-async function mail(env,to,subject,heading,body,action=null,idem=null){
+async function mail(env,to,subject,heading,body,action=null,idem=null,otp=false){
  const b=escaped(body),link=action?'<p style="margin:28px 0"><a style="padding:14px 22px;background:#22241f;color:#f1efe5;text-decoration:none;display:inline-block" href="'+escaped(action)+'">Open your client portal</a></p>':'';
  const html='<!doctype html><html><body style="margin:0;background:#e3e1d4;color:#22241f;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" style="max-width:620px;background:#f1efe5"><tr><td align="center" style="background:#22241f;color:#f1efe5;padding:32px"><p style="font-size:11px;letter-spacing:2px">EST. 2026 · LONG ISLAND, NY</p><h1 style="font:normal 30px Georgia">LONG ISLAND PHOTO CO.</h1></td></tr><tr><td style="padding:32px"><h2 style="font:normal 30px Georgia">'+escaped(heading)+'</h2><p style="line-height:1.7">'+b+'</p>'+link+'<p>Kevin Catizone-Casciano<br>Long Island Photo Co.</p></td></tr><tr><td align="center" style="padding:24px;background:#22241f;color:#f1efe5">inquiry@longislandphotoco.com</td></tr></table></td></tr></table></body></html>';
- const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json',...(idem?{'Idempotency-Key':idem}:{})},body:JSON.stringify({from:'Long Island Photo Co. <'+FROM+'>',to:[to],reply_to:FROM,subject,html,text:heading+'\n\n'+body+(action?'\n\n'+action:'')+'\n\nKevin Catizone-Casciano\nLong Island Photo Co.'}),signal:AbortSignal.timeout(10000)});
- if(!r.ok)throw Error('Email delivery rejected');
+ const payload=JSON.stringify({from:'Long Island Photo Co. <'+FROM+'>',to:[to],reply_to:FROM,subject,html,text:heading+'\n\n'+body+(action?'\n\n'+action:'')+'\n\nKevin Catizone-Casciano\nLong Island Photo Co.'});
+ // A transient failure is retried immediately with the SAME request/key for OTPs.
+ // Ordinary gallery notification behavior is unchanged.
+ const options={method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json',...(idem?{'Idempotency-Key':idem}:{})},body:payload};
+ for(let i=0;i<(otp?2:1);i++){
+  let r;try{r=await fetch('https://api.resend.com/emails',{...options,signal:AbortSignal.timeout(otp?5000:10000)})}catch(e){if(otp&&i===0)continue;throw Object.assign(Error('Email service unreachable'),{providerStatus:'network'})}
+  if(r.ok){const result=await r.json().catch(()=>null);return typeof result?.id==='string'?result.id:null;}
+  if(otp&&i===0&&r.status>=500)continue;
+  // A provider quota/rate limit is not bypassed; explicitly report it to the caller.
+  throw Object.assign(Error('Email delivery rejected'),{providerStatus:r.status});
+ }
 }
 async function startAuth(req,env,role){
  const data=await readJson(req),addr=email(data.email),id=uuid();
  if(!validEmail(addr))fail(400,'Enter a valid email address.');
  const ip=req.headers.get('CF-Connecting-IP')||'unknown';
- if(!await rate(env,'start:ip:'+ip)||!await rate(env,'start:email:'+await sha(addr)))return json({challenge:id});
+ // Real rate-limit feedback, independent of whether the submitted address is registered.
+ if(!await rate(env,'start:ip:'+ip)||!await rate(env,'start:email:'+await sha(addr)))fail(429,'Too many code requests. Wait a minute, then try again.');
+ const window=Math.floor(Date.now()/HOUR),key=await sha(role+'|'+addr);
+ const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<8',key,window);
+ if(gate.meta.changes!==1)fail(429,'Too many code requests. Try again after the next hour.');
  const allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' LIMIT 1",addr);
- if(!allowed)return json({challenge:id});
- const window=Math.floor(Date.now()/HOUR), key=await sha(role+'|'+addr);
- const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<5',key,window);
- if(gate.meta.changes!==1)return json({challenge:id});
+ if(!allowed)return json({challenge:id}); // Do not reveal whether a client exists.
  // Rejection sampling for unbiased 6 digit codes.
  let n;do{n=crypto.getRandomValues(new Uint32Array(1))[0]}while(n>=4294000000);
  const code=String(n%1000000).padStart(6,'0'),now=Date.now(),digest=await hmac(env,id+'|'+role+'|'+addr+'|'+code);
  await run(env,'INSERT INTO challenges(id,email,role,digest,expires_at) VALUES(?,?,?,?,?)',id,addr,role,digest,now+10*60000);
- try{await mail(env,addr,'Your secure sign-in code | Long Island Photo Co.','Your sign-in code: '+code,'Enter this six-digit code in the '+(role==='admin'?'administrator':'client')+' portal. It expires in 10 minutes. If you did not request this code, ignore this email.',null,'portal-auth-'+id)}catch{await run(env,'DELETE FROM challenges WHERE id=?',id)}
+ const start=Date.now();
+ try{
+  const providerId=await mail(env,addr,'Your secure sign-in code | Long Island Photo Co.','Your sign-in code: '+code,'Enter this six-digit code in the '+(role==='admin'?'administrator':'client')+' portal. It expires in 10 minutes. If you did not request this code, ignore this email.',null,'portal-auth-'+id,true);
+  console.info('Portal email code accepted',{role,providerId,elapsedMs:Date.now()-start});
+ }catch(e){
+  await run(env,'DELETE FROM challenges WHERE id=?',id);
+  console.warn('Portal email code send failed',{role,providerStatus:e.providerStatus||'unknown',elapsedMs:Date.now()-start});
+  // Do not send a successful-looking confirmation when the provider rejected the message.
+  fail(503,'We could not send your code right now. Please try again shortly.');
+ }
+ // Resending replaces only the previous challenge from this browser and address, not another sign-in.
+ if(validId(data.previous_challenge))await run(env,'UPDATE challenges SET used=1 WHERE id=? AND email=? AND role=? AND used=0',data.previous_challenge,addr,role);
  return json({challenge:id});
 }
 async function finishAuth(req,env,role){

@@ -156,3 +156,37 @@ test('admin permanent PIN: fresh email proof, trusted browser, throttling, scope
   f.db.prepare('UPDATE trusted_admin_devices SET expires_at=?').run(Date.now()-1);assert.equal((await pinLogin(changedPin,newDevice)).status,403);
  }finally{globalThis.fetch=previous;f.db.close()}
 });
+
+test('both portal roles dispatch verification immediately; resend rotates only the successful browser challenge',async()=>{
+ const f=fixture(),previous=globalThis.fetch;const sends=[];
+ globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');sends.push({payload:JSON.parse(opts.body),key:opts.headers['Idempotency-Key']});return Response.json({id:'mock-message-'+sends.length})};
+ const start=(host,addr,previous_challenge)=>req(f,host,'/api/sign-in',null,'POST',{email:addr,previous_challenge});
+ const verify=(host,id,code)=>req(f,host,'/api/verify',null,'POST',{challenge:id,code});
+ try{for(const [host,addr] of [[ADMIN,OWNER],[CLIENT,ADDR]]){
+  const n=sends.length;const first=await start(host,addr);assert.equal(first.status,200);assert.equal(sends.length,n+1);const a=(await first.json()).challenge;
+  const independent=await start(host,addr),b=(await independent.json()).challenge;
+  const res=await start(host,addr,a),c=(await res.json()).challenge;assert.notEqual(c,a);assert.equal(sends.length,n+3);
+  assert.equal(sends[n].payload.to[0],addr);assert.match(sends[n].key,/^portal-auth-/);assert.equal(sends[n+2].key,'portal-auth-'+c);
+  const code=x=>sends[x].payload.text.match(/Your sign-in code: (\d{6})/)[1];
+  assert.equal((await verify(host,a,code(n))).status,400);
+  assert.equal((await verify(host,b,code(n+1))).status,200);assert.equal((await verify(host,c,code(n+2))).status,200);
+ }}finally{globalThis.fetch=previous;f.db.close()}
+});
+
+test('verification delivery retries use the same idempotency key; persistent failure and throttling are explicit',async()=>{
+ const f=fixture(),previous=globalThis.fetch;let attempts=[],mode='retry';
+ globalThis.fetch=async(url,opts)=>{attempts.push({body:opts.body,key:opts.headers['Idempotency-Key']});if(mode==='retry'&&attempts.length===1)return new Response('{}',{status:503});if(mode==='network'&&attempts.length===1)throw Error('test timeout');if(mode==='reject')return new Response('{}',{status:403});if(mode==='always5xx')return new Response('{}',{status:500});return Response.json({id:'mock-message'})};
+ try{for(const [host,addr] of [[ADMIN,OWNER],[CLIENT,ADDR]]){
+  attempts=[];mode='retry';const result=await req(f,host,'/api/sign-in',null,'POST',{email:addr});assert.equal(result.status,200);const {challenge}=await result.json();
+  assert.equal(attempts.length,2);assert.deepEqual(attempts[0],attempts[1]);assert.equal(attempts[0].key,'portal-auth-'+challenge);
+  attempts=[];mode='network';assert.equal((await req(f,host,'/api/sign-in',null,'POST',{email:addr})).status,200);assert.equal(attempts.length,2);assert.deepEqual(attempts[0],attempts[1]);
+  attempts=[];mode='reject';const fail=await req(f,host,'/api/sign-in',null,'POST',{email:addr,previous_challenge:challenge});assert.equal(fail.status,503);assert.match((await fail.json()).error,/could not send/i);assert.equal(attempts.length,1);
+  assert.equal(f.db.prepare('SELECT used FROM challenges WHERE id=?').get(challenge).used,0);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM challenges WHERE id=?').get(attempts[0].key.slice('portal-auth-'.length)).n,0);
+  attempts=[];mode='always5xx';assert.equal((await req(f,host,'/api/sign-in',null,'POST',{email:addr})).status,503);assert.equal(attempts.length,2);
+  const key=await digest((host===ADMIN?'admin':'client')+'|'+addr),window=Math.floor(Date.now()/3600000);f.db.prepare('UPDATE auth_limits SET count=8 WHERE key=? AND window=?').run(key,window);
+  attempts=[];assert.equal((await req(f,host,'/api/sign-in',null,'POST',{email:addr})).status,429);assert.equal(attempts.length,0);
+ }
+ attempts=[];f.env.AUTH_LIMIT.limit=async()=>({success:false});assert.equal((await req(f,CLIENT,'/api/sign-in',null,'POST',{email:ADDR})).status,429);assert.equal(attempts.length,0);
+ }finally{globalThis.fetch=previous;f.db.close()}
+});
