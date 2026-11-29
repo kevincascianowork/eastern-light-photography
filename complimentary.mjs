@@ -24,7 +24,12 @@ export async function issueComplimentary(request,env){
   const raw=await request.text();if(raw.length>2048)return json({ok:false},413);
   const d=JSON.parse(raw),code=String(d.code||'').trim().toUpperCase(),email=String(d.email||'').trim().toLowerCase(),service=d.session;
   if(!Object.hasOwn(duration,service)||!validEmail(email)||!await matchCode(code))return json({ok:false,message:'That code is not available for this session. Check your code or contact the studio.'},400);
-  const claim=b64(JSON.stringify({code,service,email,until:Date.now()+7*86400000,nonce:crypto.randomUUID()}));
+  const grant={code,service,email,issued:Date.now(),until:Date.now()+7*86400000,nonce:crypto.randomUUID()};
+  if(env.COMPLIMENTARY_AUTHORIZATIONS){
+   const saved=await ledger(env,email,duration[service],'issue',grant);
+   if(!saved?.ok)return json({ok:false,message:'Unable to save the authorization. Please try again.'},503);
+  }
+  const claim=b64(JSON.stringify(grant));
   const signature=hex(await crypto.subtle.sign('HMAC',await key(env),signedData(claim)));
   const url=new URL('https://cal.com/longislandphotoco/'+eventSlug);
   url.searchParams.set('duration',duration[service]);url.searchParams.set('email',email);url.searchParams.set('booking-authorization',claim+'.'+signature);
@@ -57,4 +62,57 @@ export async function verifyComplimentary(p,env,now=Date.now()){
 export function isComplimentary(p){
  const uid=text(p['Booking UID']),gross=p['Price before discount']?.number;
  return !!(uid&&text(p['Complimentary booking authorization'])==='cal-comp-v1:'+uid&&Number.isFinite(Date.parse(p['Complimentary approved on']?.date?.start))&&p['Payment status']?.select?.name==='Not requested'&&p['Final project price']?.number===0&&p.Deposit?.number===0&&p['Total received']?.number===0&&Number.isFinite(gross)&&gross>0&&p['Discount amount']?.number===gross&&/^[A-Z0-9][A-Z0-9-]{2,31}$/.test(text(p['Discount code']))&&text(p['Discount status'])==='Applied'&&text(p['Discount terms'])==='100% off agreed project total'&&!text(p['Stripe invoice ID'])&&!p['Invoice link']?.url&&!text(p['Payment reference'])&&!p['Deposit paid on']?.date?.start);
+}
+
+/* Internal-only durable ledger. A validated code is recorded before a booking
+   link is returned; a signed accepted booking can consume one matching grant. */
+async function ledger(env,email,minutes,operation,body){
+ if(!env.COMPLIMENTARY_AUTHORIZATIONS)return null;
+ const name=hex(await crypto.subtle.sign('HMAC',await key(env),encoder.encode('lipc-authorization-ledger:'+email+':'+minutes)));
+ const stub=env.COMPLIMENTARY_AUTHORIZATIONS.get(env.COMPLIMENTARY_AUTHORIZATIONS.idFromName(name));
+ const res=await stub.fetch('https://ledger.internal/'+operation,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!res.ok)throw Error('Authorization ledger unavailable');
+ return res.json();
+}
+export class ComplimentaryAuthorizations {
+ constructor(state){this.storage=state.storage;}
+ async fetch(request){
+  const op=new URL(request.url).pathname,body=await request.json(),now=Date.now();
+  const result=await this.storage.transaction(async tx=>{
+   let grants=(await tx.get('grants')||[]).filter(g=>g.until>=now);
+   if(op==='/issue'){
+    // Repeated requests for the same service replace unused grants, rather than
+    // creating multiple waivers. Bound grants remain for delivery retries.
+    grants=grants.filter(g=>g.uid||g.service!==body.service);
+    if(grants.length>=50)return {ok:false};
+    grants.push({service:body.service,code:body.code,nonce:body.nonce,until:body.until});
+    await tx.put('grants',grants);return {ok:true};
+   }
+   if(op!=='/consume')return {ok:false};
+   const bound=grants.find(g=>g.uid===body.uid);
+   if(bound)return {claim:bound};
+   const available=grants.filter(g=>!g.uid);
+   const chosen=body.nonce?available.find(g=>g.nonce===body.nonce):available.length===1?available[0]:null;
+   if(!chosen)return {claim:null,ambiguous:available.length>1};
+   chosen.uid=body.uid;
+   await tx.put('grants',grants);return {claim:chosen};
+  });
+  // Expired grants are purged even if this email never returns.
+  await this.storage.setAlarm(now+8*86400000);
+  return json(result);
+ }
+ async alarm(){await this.storage.deleteAll();}
+}
+export async function resolveComplimentary(p,env,now=Date.now()){
+ const direct=await verifyComplimentary(p,env,now);
+ if(!env.COMPLIMENTARY_AUTHORIZATIONS)return direct;
+ if(!complimentaryEvent(p)||env.COMPLIMENTARY_BOOKINGS_ENABLED==='no'||p.status!=='ACCEPTED')return null;
+ const email=String(p.attendees?.[0]?.email||'').trim().toLowerCase(),minutes=(Date.parse(p.endTime)-Date.parse(p.startTime))/60000,uid=String(p.uid||'');
+ if(!validEmail(email)||!Object.values(duration).includes(minutes)||!/^[a-zA-Z0-9_-]{1,200}$/.test(uid))return null;
+ const result=await ledger(env,email,minutes,'consume',{uid,nonce:direct?.nonce||null});
+ const grant=result?.claim;
+ if(grant&&Object.hasOwn(duration,grant.service)&&duration[grant.service]===minutes&&grant.until>=now&&await matchCode(grant.code))return grant;
+ // A valid pre-ledger signed token can still cover an already-issued link.
+ if(!result?.ambiguous&&direct&&!direct.issued)return direct;
+ return null;
 }

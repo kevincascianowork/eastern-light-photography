@@ -41,5 +41,21 @@
     "enabled": true,
     "head_sampling_rate": 1
   },
-  "keep_vars": true
+  "keep_vars": true,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "COMPLIMENTARY_AUTHORIZATIONS",
+        "class_name": "ComplimentaryAuthorizations"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "complimentary-auth-v1",
+      "new_sqlite_classes": [
+        "ComplimentaryAuthorizations"
+      ]
+    }
+  ]
 }

@@ -1,4 +1,4 @@
-import {complimentaryEvent,verifyComplimentary,isComplimentary} from './complimentary.mjs';
+import {complimentaryEvent,resolveComplimentary,isComplimentary} from './complimentary.mjs';
 import {discountTerms} from './discount-terms.mjs';
 import {agreementPDF,AGREEMENT_VERSION} from './agreement.mjs';
 const DS='426985ec-6c41-81a6-906a-000b5934bc6c';
@@ -55,8 +55,8 @@ export async function bookingWebhook(request,env){
   if(current&&!isComplimentary(current.properties))return json({ok:false,code:'BOOKING_IDENTITY_MISMATCH'},409);
   if(!canceled&&p.status!=='ACCEPTED')return json({ok:true,ignored:true});
   if(!canceled&&!current){
-   claim=await verifyComplimentary(p,env);
-   if(!claim){console.warn('Complimentary booking requires valid authorization');return json({ok:false,code:'COMPLIMENTARY_AUTHORIZATION_REQUIRED'},400);}
+   claim=await resolveComplimentary(p,env);
+   if(!claim){console.warn('Complimentary booking requires valid authorization',JSON.stringify({ledgerConfigured:Boolean(env.COMPLIMENTARY_AUTHORIZATIONS),hasResponses:Boolean(p.responses),hasMetadata:Boolean(p.metadata)}));return json({ok:false,code:'COMPLIMENTARY_AUTHORIZATION_REQUIRED'},400);}
    key=claim.service;
   }else if(current&&!canceled){
    key=Object.keys(types).find(k=>types[k][0]===getText(current.properties['Session type']));
