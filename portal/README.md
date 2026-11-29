@@ -44,3 +44,5 @@ Secret values must never be committed or sent through chat. Existing encrypted v
 - No automated permanent deletions: keep an independent backup of originals/finals, and review archived content at 12 months. No public print store or new taxes/marketing. Costs depend on R2 usage and Cloudflare/Resend allowances.
 - This code is a pilot, not a guarantee of production security. Local tests use SQLite and API/bucket mocks; real Cloudflare, Resend, Notion and Stripe must be verified before trusting client work.
 
+
+Deployment note: after initial Git integration, select `client-portal` as the production branch in Settings > Build > Branch control. A new push to this branch triggers the portal deployment without changing main.
