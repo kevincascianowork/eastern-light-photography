@@ -1,3 +1,4 @@
+import {isComplimentary,signedComplimentary} from './complimentary.mjs';
 import {shell,css,script} from './ui.mjs';
 import {makeZip,zipEntries} from './zip.mjs';
 import {preparationGuide,questionnaireText,richText} from './preparation.mjs';
@@ -167,7 +168,7 @@ export function projectInfo(row){
  const internal=/^internal/i.test(rt(p['Booking UID']))||/^(internal|test)(?:\b|\s|—)/i.test(rt(p['Session type']))||/^test(?:\b|\s|—)/i.test(title(p.Project));
  if(row.archived||row.in_trash||internal||row.parent?.data_source_id?.toLowerCase()!==PROJECTS||!validEmail(addr))return null;
  return {id:row.id,client_email:addr,client_name:name||'Client',title:title(p.Project)||rt(p['Session type'])||'Photography session',date:p['Shoot date']?.date?.start||null,
- total:p['Final project price']?.number??null,received:p['Total received']?.number??null,payment:p['Payment status']?.select?.name||'Pending',
+ total:p['Final project price']?.number??null,received:p['Total received']?.number??null,payment:p['Payment status']?.select?.name||'Pending',complimentary:isComplimentary(p),
  booking:p['Booking status']?.select?.name,contract:p['Contract status']?.select?.name,
  invoice:safeUrl(p['Invoice link']?.url,['invoice.stripe.com']),agreement:safeUrl(p['Signed agreement']?.url,['signwell.com']),properties:p};
 }
@@ -187,8 +188,10 @@ export function verifiedCharge(invoice,pi){
 async function getProject(env,g){const r=await notion(env,'pages/'+g.project_id);const info=projectInfo(r);if(!info||info.client_email!==g.client_email)fail(409,'Project identity changed or unavailable.');return info}
 async function checkPayment(env,g){
  if(g.test)return testEnabled(env)&&validEmail(email(env.PORTAL_TEST_EMAIL))&&g.client_email===email(env.PORTAL_TEST_EMAIL);
- if(env.PORTAL_DELIVERY_ENABLED!=='yes'||!/^rk_live_/.test(env.STRIPE_PORTAL_READ_KEY||''))return false;
+ if(env.PORTAL_DELIVERY_ENABLED!=='yes')return false;
  const info=await getProject(env,g),id=rt(info.properties['Stripe invoice ID']);
+ if(isComplimentary(info.properties))return ['Confirmed','Rescheduled'].includes(info.booking)&&info.properties.Stage?.select?.name!=='Closed'&&info.properties['Digital-only delivery confirmed']?.checkbox===true&&info.properties['Gallery ready']?.checkbox===true&&await signedComplimentary(info.properties);
+ if(!/^rk_live_/.test(env.STRIPE_PORTAL_READ_KEY||''))return false;
  if(!/^in_[a-zA-Z0-9]+$/.test(id))return false;
  const r=await fetch('https://api.stripe.com/v1/invoices/'+id,{headers:{Authorization:'Bearer '+env.STRIPE_PORTAL_READ_KEY,'Stripe-Version':'2026-11-18.endive'},signal:AbortSignal.timeout(10000)});
  if(!r.ok)throw Error('Stripe unavailable');
@@ -251,7 +254,7 @@ async function advance(env,g,now=Date.now()){
 const preparationUrl=id=>'https://'+CLIENT+'/?prepare='+id;
 const activeBooking=p=>p&&['Confirmed','Rescheduled'].includes(p.booking)&&!!rt(p.properties['Booking UID'])&&!['Closed','Delivered'].includes(p.properties.Stage?.select?.name)&&!['Refunded','Payment failed'].includes(p.payment);
 export function canPrepare(p,now=Date.now()){
- return !!(activeBooking(p)&&Date.parse(p.date)>now&&(['Deposit paid','Paid in full'].includes(p.payment)&&Number(p.properties.Deposit?.number)>0&&p.received>=p.properties.Deposit.number||p.payment==='Not requested'&&p.properties.Deposit?.number===0&&/consultation/i.test(rt(p.properties['Session type']))));
+ return !!(activeBooking(p)&&Date.parse(p.date)>now&&(['Deposit paid','Paid in full'].includes(p.payment)&&Number(p.properties.Deposit?.number)>0&&p.received>=p.properties.Deposit.number||isComplimentary(p.properties)||p.payment==='Not requested'&&p.properties.Deposit?.number===0&&/consultation/i.test(rt(p.properties['Session type']))));
 }
 const guideFor=p=>preparationGuide(p.properties.Service?.select?.name,rt(p.properties['Session type']));
 const prepView=p=>({id:p.id,title:p.title,date:p.date,submitted:p.properties['Preparation submitted']?.date?.start||null,guide:guideFor(p)});
@@ -405,9 +408,9 @@ async function preparationJob(env,now){
   }catch{console.warn('Preparation invitation sync pending')}
  }
 }
-export function canProof(p){return !!(activeBooking(p)&&['Deposit paid','Paid in full'].includes(p.payment)&&p.contract==='Signed'&&Number(p.properties.Deposit?.number)>0&&p.received>=p.properties.Deposit.number)}
+export function canProof(p){return !!(activeBooking(p)&&p.contract==='Signed'&&(isComplimentary(p.properties)||['Deposit paid','Paid in full'].includes(p.payment)&&Number(p.properties.Deposit?.number)>0&&p.received>=p.properties.Deposit.number))}
 const proofVisible=g=>!g.test&&!g.archived_at&&!g.deleting_at&&g.state==='draft'&&['open','submitted'].includes(g.proof_state);
-async function proofVerify(env,g){let p;try{p=await getProject(env,g)}catch(e){await run(env,'UPDATE galleries SET proof_verified_at=NULL WHERE id=?',g.id);throw e}if(!canProof(p)){await run(env,'UPDATE galleries SET proof_verified_at=NULL WHERE id=?',g.id);fail(403,'Proofing is unavailable until the booking, deposit and contract are confirmed.')}await run(env,'UPDATE galleries SET proof_verified_at=? WHERE id=?',Date.now(),g.id);return p}
+async function proofVerify(env,g){let p;try{p=await getProject(env,g)}catch(e){await run(env,'UPDATE galleries SET proof_verified_at=NULL WHERE id=?',g.id);throw e}if(!canProof(p)||(isComplimentary(p.properties)&&!await signedComplimentary(p.properties))){await run(env,'UPDATE galleries SET proof_verified_at=NULL WHERE id=?',g.id);fail(403,'Proofing is unavailable until the booking, deposit and contract are confirmed.')}await run(env,'UPDATE galleries SET proof_verified_at=? WHERE id=?',Date.now(),g.id);return p}
 const selectedIds=g=>{try{return JSON.parse(g.proof_selections||'[]')}catch{return []}};
 const proofRows=(env,g)=>all(env,'SELECT id,filename,size FROM proof_photos WHERE gallery_id=? ORDER BY created_at,id',g.id);
 const proofView=g=>({state:g.proof_state,version:g.proof_version,limit:g.proof_limit,selected:selectedIds(g),submitted:g.proof_submitted_at,notified:!!g.proof_notified_at,synced:!!g.proof_synced_at});
@@ -520,7 +523,7 @@ async function clientRoute(req,env,s,path){
  if(g.test&&(!testEnabled(env)||g.client_email!==email(env.PORTAL_TEST_EMAIL)))fail(404,'Gallery not found.');
  if(sub==='proof'||sub.startsWith('proof/'))return clientProof(req,env,g,sub);
  if(!sub&&req.method==='GET'){
-  let details=null;if(!g.test)try{const p=await getProject(env,g);details={date:p.date,total:p.total,received:p.received,payment:p.payment,contract:p.contract,invoice:p.invoice,agreement:p.agreement}}catch{}
+  let details=null;if(!g.test)try{const p=await getProject(env,g);details={date:p.date,total:p.total,received:p.received,payment:p.complimentary?'Complimentary — no payment due':p.payment,contract:p.contract,invoice:p.invoice,agreement:p.agreement}}catch{}
   const photos=available(g)&&(g.test||env.PORTAL_DELIVERY_ENABLED==='yes')?await all(env,'SELECT p.id,p.filename,p.original_size,EXISTS(SELECT 1 FROM favorites f WHERE f.gallery_id=p.gallery_id AND f.photo_id=p.id AND f.client_email=?) AS favorite FROM photos p WHERE p.gallery_id=? ORDER BY p.created_at,p.id',s.email,g.id):[];
   return json({gallery:{...view(g),available:available(g)&&(g.test||env.PORTAL_DELIVERY_ENABLED==='yes')},details,photos});
  }
