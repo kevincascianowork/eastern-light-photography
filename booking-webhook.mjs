@@ -4,6 +4,26 @@ import {agreementPDF,AGREEMENT_VERSION} from './agreement.mjs';
 const DS='426985ec-6c41-81a6-906a-000b5934bc6c';
 const types={headshots:['Individual headshots','Portraits & Headshots'],'personal-branding':['Personal branding','Portraits & Headshots'],'residential-listing':['Residential listing photography','Architecture & Real Estate'],'larger-residential':['Larger residential properties','Architecture & Real Estate'],'event-coverage':['Event coverage','Events'],'commercial-half-day':['Half-day production','Commercial Photography'],consultation:['Project consultation','Other'],'internal-contract-test':['INTERNAL CONTRACT TEST — Headshots','Portraits & Headshots'],'internal-payment-test-8f29':['INTERNAL PAYMENT TEST — not a real session','Other']};
 const prices={headshots:[200,50],'personal-branding':[350,100],'residential-listing':[200,50],'larger-residential':[300,75],'event-coverage':[450,100],'commercial-half-day':[950,250],consultation:[0,0],'internal-contract-test':[200,50],'internal-payment-test-8f29':[2,1]};
+// Draft only: published starting packages; never infer a client's location, usage scope, or deadline.
+const STANDARD_DRAFTS={
+ headshots:{scope:'Up to 30 minutes of individual headshot photography; one look.',deliverables:'Two professionally retouched digital portraits (full-resolution JPEGs).',usage:'Professional and personal promotional use; review for any additional use.',restrictions:'No resale or transfer of rights without written permission.'},
+ 'personal-branding':{scope:'Up to 60 minutes of personal branding photography; up to two looks.',deliverables:'Eight edited digital images (full-resolution JPEGs).'},
+ 'residential-listing':{scope:'Up to one hour of residential listing photography; home up to 1,500 interior sq. ft.',deliverables:'Up to 25 edited listing images (full-resolution JPEGs).'},
+ 'larger-residential':{scope:'Up to two hours of residential property photography; home up to 3,000 interior sq. ft.',deliverables:'Up to 40 edited listing images (full-resolution JPEGs).'},
+ 'event-coverage':{scope:'Up to two hours of event photography by one photographer.',deliverables:'Edited digital event images (full-resolution JPEGs); confirm coverage and quantity.'},
+ 'commercial-half-day':{scope:'Up to four hours of photography; confirm pre-production, editing, licensing and expenses.'}
+};
+export function standardContractDraft(key,payload,complimentary=false){
+ const draft=STANDARD_DRAFTS[key];if(!draft)return {};
+ const props={'Scope of work':rt(draft.scope),'Special agreements':rt('None')};
+ if(draft.deliverables)props.Deliverables=rt(draft.deliverables);
+ if(draft.usage)props['Usage license']=rt(draft.usage);
+ if(draft.restrictions)props['Licensing restrictions']=rt(draft.restrictions);
+ if(!complimentary&&prices[key])props['Final project price']={number:prices[key][0]};
+ const location=payload?.responses?.location?.value??payload?.responses?.address?.value;
+ if(typeof location==='string'&&location.trim()&&location.length<=1500&&!/^https?:|^integrations:/i.test(location.trim()))props.Location=rt(location.trim());
+ return props;
+}
 const rt=v=>({rich_text:[{text:{content:String(v).slice(0,1500)}}]});
 const sel=name=>({select:{name}});
 const date=start=>({date:{start}});
@@ -69,6 +89,51 @@ export async function syncProjectClients(env){
   for(const row of rows.results)await trySyncClient(env,row);
   cursor=rows.has_more?rows.next_cursor:null;
  }while(cursor);
+}
+// Partial discounts use the same studio ledger as the portal; the Cal deposit is unchanged.
+const promoKey=env=>crypto.subtle.importKey('raw',new TextEncoder().encode(env.CAL_WEBHOOK_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+const promoData=claim=>new TextEncoder().encode('lipc-partial-discount-v1:'+claim);
+const promoDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+export async function issueBookingDiscount(req,env){
+ if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin)return json({ok:false},403);
+ if(!env.DISCOUNT_DB||!env.CAL_WEBHOOK_SECRET||!env.CONFIRMATION_LIMIT)return json({ok:false,message:'Partial discount entry is temporarily unavailable.'},503);
+ if(!(await env.CONFIRMATION_LIMIT.limit({key:'partial-discount:'+(req.headers.get('CF-Connecting-IP')||'unknown')})).success)return json({ok:false,message:'Please wait before trying another code.'},429);
+ try{
+  const raw=await req.text();if(raw.length>2048)return json({ok:false},413);
+  const d=JSON.parse(raw),code=String(d.code||'').trim().toUpperCase(),email=String(d.email||'').trim().toLowerCase(),key=d.session;
+  if(!Object.hasOwn(STANDARD_DRAFTS,key)||!validEmail(email)||!/^[A-Z0-9][A-Z0-9-]{2,31}$/.test(code))return json({ok:false,message:'Invalid discount request.'},400);
+  const record=await env.DISCOUNT_DB.prepare("SELECT c.* FROM discount_codes c WHERE code=? AND active=1 AND (service IS NULL OR service=?) AND (expires_on IS NULL OR expires_on>=?) AND (max_uses=0 OR (SELECT COUNT(*) FROM discount_redemptions r WHERE r.code=c.code AND r.state!='void')<c.max_uses) AND NOT EXISTS(SELECT 1 FROM discount_redemptions r WHERE r.code=c.code AND r.client_email=? AND r.state!='void')").bind(code,types[key][1],promoDay(),email).first();
+  if(!record||record.kind==='percent'&&record.value>=10000)return json({ok:false,message:'That code is not available for this session.'},400);
+  const claim=btoa(JSON.stringify({code,email,key,until:Date.now()+7*86400000}));
+  const sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',await promoKey(env),promoData(claim))),x=>x.toString(16).padStart(2,'0')).join('');
+  const url=new URL('https://cal.com/longislandphotoco/'+key);url.searchParams.set('email',email);url.searchParams.set('metadata[discountAuthorization]',claim+'.'+sig);
+  return json({ok:true,url:url.href,partial:true,message:'Code validated. Your booking deposit remains unchanged; the studio confirms the discount against your agreed total.'});
+ }catch{return json({ok:false,message:'Unable to validate the discount right now.'},502)}
+}
+async function readBookingDiscount(p,key,stamp,env){
+ const token=p.metadata?.discountAuthorization;
+ if(typeof token!=='string'||token.length>1500||!env.DISCOUNT_DB)return null;
+ try{
+  const [claim,sig,...rest]=token.split('.');
+  if(rest.length||!/^[a-f0-9]{64}$/.test(sig)||!await crypto.subtle.verify('HMAC',await promoKey(env),Uint8Array.from(sig.match(/../g),v=>parseInt(v,16)),promoData(claim)))return null;
+  const d=JSON.parse(atob(claim));if(d.key!==key||d.email!==String(p.attendees?.[0]?.email||'').trim().toLowerCase()||!Number.isFinite(d.until)||d.until<stamp.getTime()||!/^[A-Z0-9][A-Z0-9-]{2,31}$/.test(d.code))return null;
+  return d;
+ }catch{return null}
+}
+async function reserveBookingDiscount(env,row,d,key){
+ if(!row?.id||!d)return;
+ const p=row.properties||{},service=types[key][1],db=env.DISCOUNT_DB;
+ try{
+  await db.prepare(`INSERT OR IGNORE INTO discount_redemptions(id,project_id,client_email,client_name,project_title,code,kind,value,service,created_at)
+   SELECT ?,?,?,?,?,c.code,c.kind,c.value,?,? FROM discount_codes c WHERE c.code=? AND c.active=1 AND (c.service IS NULL OR c.service=?) AND (c.expires_on IS NULL OR c.expires_on>=?) AND NOT(c.kind='percent' AND c.value>=10000) AND (c.max_uses=0 OR (SELECT COUNT(*) FROM discount_redemptions r WHERE r.code=c.code AND r.state!='void')<c.max_uses)`).bind(crypto.randomUUID(),row.id,d.email,getText(p['Client name'])||'Client',types[key][0]+' — '+getText(p['Client name']),service,Date.now(),d.code,service,promoDay()).run();
+  const r=await db.prepare("SELECT * FROM discount_redemptions WHERE project_id=? AND state!='void'").bind(row.id).first();
+  if(!r||r.code!==d.code||r.client_email!==d.email)throw Error('Discount unavailable');
+  if(r.state==='pending'){
+   const terms=r.kind==='percent'?(r.value/100)+'% off agreed project total':'$'+(r.value/100).toFixed(2)+' off agreed project total';
+   await notion(env,'pages/'+row.id,'PATCH',{properties:{'Discount code':rt(r.code),'Discount status':rt('Pending'),'Discount terms':rt(terms)}});
+   await db.prepare("UPDATE discount_redemptions SET synced_at=? WHERE id=? AND state='pending'").bind(Date.now(),r.id).run();
+  }
+ }catch{console.warn('Prebooking discount sync pending; review required')}
 }
 async function signed(request,env,raw){
  const sig=request.headers.get('X-Cal-Signature-256')||'';
@@ -141,7 +206,7 @@ export async function bookingWebhook(request,env){
  Object.assign(props,{'Shoot date':{date:{start:start.toISOString(),end:end.toISOString()}},'Client email':{email:a.email},'Client name':rt(a.name||'Client'),'Session type':rt(label),Service:sel(category)});
  if(phone)props['Client phone']={phone_number:phone};
  if(!current||current.properties?.['Shoot date']?.date?.start!==start.toISOString())Object.assign(props,{'24h reminder sent':{date:null},'2h reminder sent':{date:null}});
- if(!current){props.Project={title:rt(label+' — '+(a.name||'Client')).rich_text};props.Stage=sel('Booked');props['Contract status']=sel('Not sent');if(rate){props.Quote={number:rate[0]};props.Deposit={number:rate[1]};if(!paid){props['Payment status']=sel(rate[1]?'Deposit pending':'Not requested');props['Total received']={number:0};}}}
+ if(!current){Object.assign(props,standardContractDraft(key,p,comp));props.Project={title:rt(label+' — '+(a.name||'Client')).rich_text};props.Stage=sel('Booked');props['Contract status']=sel('Not sent');if(rate){props.Quote={number:rate[0]};props.Deposit={number:rate[1]};if(!paid){props['Payment status']=sel(rate[1]?'Deposit pending':'Not requested');props['Total received']={number:0};}}}
  if(comp){
  if(!current){Object.assign(props,{'Price before discount':{number:rate[0]},'Discount amount':{number:rate[0]},'Discount code':rt(claim.code),'Discount status':rt('Applied'),'Discount terms':rt('100% off agreed project total'),'Final project price':{number:0},Deposit:{number:0},'Total received':{number:0},'Payment status':sel('Not requested'),'Complimentary approved on':date(stamp.toISOString())});}
  props['Complimentary booking authorization']=rt('cal-comp-v1:'+uid);
@@ -150,23 +215,28 @@ export async function bookingWebhook(request,env){
  if(!current)return json({ok:true,ignored:true});
  if(['Planning','Booked'].includes(current.properties?.Stage?.select?.name))props.Stage=sel('Closed');
  }
+ const promo=!canceled&&!comp&&!current?await readBookingDiscount(p,key,stamp,env):null;
+ if(promo)Object.assign(props,{'Discount code':rt(promo.code),'Discount status':rt('Pending'),'Discount terms':rt('Awaiting booking discount validation')});
  let saved;
  if(current){if(!canceled&&current.properties?.Stage?.select?.name==='Closed'&&kind==='BOOKING_RESCHEDULED')props.Stage=sel('Booked');saved=await notion(env,'pages/'+current.id,'PATCH',{properties:props});}
  else saved=await notion(env,'pages','POST',{parent:{type:'data_source_id',data_source_id:DS},properties:props});
+ if(promo)await reserveBookingDiscount(env,saved,promo,key);
  if(!canceled)await trySyncClient(env,saved);
  return json({ok:true});
  }catch(e){console.error('Booking synchronization failed',e?.message?.startsWith('Notion status')?e.message:e?.name);return json({ok:false,code:'SYNC_FAILED'},502);}
 }
-function reminderMessage(label,start,hours){
+function reminderMessage(label,start,hours,location='',signed=false,alreadyPrepared=false){
  const when=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',dateStyle:'full',timeStyle:'short'}).format(new Date(start))+' ET';
+ const prep=signed&&!alreadyPrepared&&hours===24?(/headshot/i.test(label)?'Bring two or three pressed outfit options in solid colors, usual eyewear and styling items. Arrive ready to shoot.':/branding/i.test(label)?'Bring coordinated outfits, props, and visual references for your brand.':/residential|real estate/i.test(label)?'Clean and declutter the property, arrange access and turn on working lights.':/event/i.test(label)?'Confirm the venue schedule, key moments, and day-of contact.':/commercial|production/i.test(label)?'Prepare the agreed brief, products, talent, and priority shot list.':'Bring your project details and any questions.'):'';
+ const instructions=(signed&&location?'Location: '+location+'\n':'')+(prep?'Before your session: '+prep+'\n':'');
  const subject='Session reminder | Long Island Photo Co.';
- const text='Long Island Photo Co.\n\nYour '+label+' is coming up in approximately '+hours+' hours.\n'+when+'\n\nPlease refer to your booking confirmation for location and rescheduling details. Reply to this email with any questions.\n\nKevin Catizone-Casciano\nLong Island Photo Co.';
- const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Session reminder | Long Island Photo Co.</title></head><body style="margin:0;padding:0;background:#e3e1d4;color:#22241f;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#e3e1d4"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background:#f1efe5"><tr><td align="center" style="background:#22241f;color:#f1efe5;padding:34px 20px"><p style="margin:0 0 12px;color:#c2c1b2;font-size:11px;letter-spacing:2px">EST. 2026 · LONG ISLAND, NY</p><h1 style="font-family:Georgia,serif;font-weight:normal;font-size:32px;line-height:1.12;margin:0 0 12px">LONG ISLAND PHOTO CO.</h1><p style="margin:0;font-size:10px;letter-spacing:1.2px;color:#dcdacd">PHOTOGRAPHY · FILM · CREATIVE PRODUCTION</p></td></tr><tr><td style="padding:36px 28px"><p style="font-size:11px;letter-spacing:2px;color:#696c5e;margin:0 0 14px">SESSION REMINDER</p><h2 style="font-family:Georgia,serif;font-weight:normal;font-size:35px;line-height:1.12;margin:0 0 24px">See you soon.</h2><p style="font-size:16px;line-height:1.65;margin:0 0 20px">Your photography session is coming up in approximately ${safe(String(hours))} hours.</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e3e1d4"><tr><td style="padding:20px"><p style="font-size:11px;letter-spacing:1.5px;color:#696c5e;margin:0 0 8px">YOUR SESSION</p><p style="font-size:18px;margin:0 0 6px;font-weight:bold">${safe(label)}</p><p style="font-size:14px;color:#51534b;margin:0">${safe(when)}</p></td></tr></table><p style="font-size:16px;line-height:1.65;margin:24px 0">Please refer to your booking confirmation for location and rescheduling details.</p><p style="font-size:16px;line-height:1.65;margin:0 0 24px">If you have any questions, simply reply to this email.</p><p style="font-size:16px;margin:0 0 24px"><strong>Kevin Catizone-Casciano</strong><br><span style="color:#696c5e">Long Island Photo Co.</span></p><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#22241f"><a href="https://longislandphotoco.com/" style="display:block;padding:16px 20px;color:#f1efe5;font-weight:bold;text-decoration:none">Visit our website</a></td></tr></table></td></tr><tr><td align="center" style="background:#22241f;padding:26px 16px;color:#dcdacd;font-size:13px;line-height:1.6"><strong>LONG ISLAND PHOTO CO.</strong><br>Smithtown, NY · Serving Long Island<br><a style="color:#f1efe5" href="mailto:inquiry@longislandphotoco.com">inquiry@longislandphotoco.com</a><br><span style="font-size:11px;color:#b7b9ad">© 2026 Long Island Photo Co.</span></td></tr></table></td></tr></table></body></html>`;
+ const text='Long Island Photo Co.\n\nYour '+label+' is coming up in approximately '+hours+' hours.\n'+when+'\n\n'+instructions+'\nPlease refer to your booking confirmation for location and rescheduling details. Reply to this email with any questions.\n\nKevin Catizone-Casciano\nLong Island Photo Co.';
+ const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Session reminder | Long Island Photo Co.</title></head><body style="margin:0;padding:0;background:#e3e1d4;color:#22241f;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#e3e1d4"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background:#f1efe5"><tr><td align="center" style="background:#22241f;color:#f1efe5;padding:34px 20px"><p style="margin:0 0 12px;color:#c2c1b2;font-size:11px;letter-spacing:2px">EST. 2026 · LONG ISLAND, NY</p><h1 style="font-family:Georgia,serif;font-weight:normal;font-size:32px;line-height:1.12;margin:0 0 12px">LONG ISLAND PHOTO CO.</h1><p style="margin:0;font-size:10px;letter-spacing:1.2px;color:#dcdacd">PHOTOGRAPHY · FILM · CREATIVE PRODUCTION</p></td></tr><tr><td style="padding:36px 28px"><p style="font-size:11px;letter-spacing:2px;color:#696c5e;margin:0 0 14px">SESSION REMINDER</p><h2 style="font-family:Georgia,serif;font-weight:normal;font-size:35px;line-height:1.12;margin:0 0 24px">See you soon.</h2><p style="font-size:16px;line-height:1.65;margin:0 0 20px">Your photography session is coming up in approximately ${safe(String(hours))} hours.</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e3e1d4"><tr><td style="padding:20px"><p style="font-size:11px;letter-spacing:1.5px;color:#696c5e;margin:0 0 8px">YOUR SESSION</p><p style="font-size:18px;margin:0 0 6px;font-weight:bold">${safe(label)}</p><p style="font-size:14px;color:#51534b;margin:0">${safe(when)}</p></td></tr></table>${instructions?'<p style="font-size:16px;line-height:1.65;margin:24px 0">'+safe(instructions).replace(/\n/g,'<br>')+'</p>':''}<p style="font-size:16px;line-height:1.65;margin:24px 0">Please refer to your booking confirmation for location and rescheduling details.</p><p style="font-size:16px;line-height:1.65;margin:0 0 24px">If you have any questions, simply reply to this email.</p><p style="font-size:16px;margin:0 0 24px"><strong>Kevin Catizone-Casciano</strong><br><span style="color:#696c5e">Long Island Photo Co.</span></p><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#22241f"><a href="https://longislandphotoco.com/" style="display:block;padding:16px 20px;color:#f1efe5;font-weight:bold;text-decoration:none">Visit our website</a></td></tr></table></td></tr><tr><td align="center" style="background:#22241f;padding:26px 16px;color:#dcdacd;font-size:13px;line-height:1.6"><strong>LONG ISLAND PHOTO CO.</strong><br>Smithtown, NY · Serving Long Island<br><a style="color:#f1efe5" href="mailto:inquiry@longislandphotoco.com">inquiry@longislandphotoco.com</a><br><span style="font-size:11px;color:#b7b9ad">© 2026 Long Island Photo Co.</span></td></tr></table></td></tr></table></body></html>`;
  return {subject,text,html};
 }
 async function sendSessionReminders(env,now=Date.now()){
  if(!env.NOTION_TOKEN||!env.RESEND_API_KEY||!env.CAL_WEBHOOK_SECRET)return;
- for(const hours of [24,2]){
+ for(const hours of env.SESSION_TWO_HOUR_REMINDER==='yes'?[24,2]:[24]){
  const field=hours+'h reminder sent',upper=new Date(now+hours*3600000).toISOString(),lower=new Date(now+(hours-1)*3600000).toISOString();
  let cursor;
  do{
@@ -175,7 +245,7 @@ async function sendSessionReminders(env,now=Date.now()){
  try{
  const p=row.properties,start=p['Shoot date']?.date?.start,email=p['Client email']?.email,uid=getText(p['Booking UID']),label=getText(p['Session type']);
  if(!uid||!start||!validEmail(email)||!label||label.startsWith('INTERNAL')||new Date(start)<=now)continue;
- const res=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'booking-'+uid+'-'+new Date(start).getTime()+'-'+hours},body:JSON.stringify({from:'Long Island Photo Co. <inquiry@longislandphotoco.com>',to:[email],reply_to:'inquiry@longislandphotoco.com',...reminderMessage(label,start,hours)}),signal:AbortSignal.timeout(10000)});
+ const res=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'booking-'+uid+'-'+new Date(start).getTime()+'-'+hours},body:JSON.stringify({from:'Long Island Photo Co. <inquiry@longislandphotoco.com>',to:[email],reply_to:'inquiry@longislandphotoco.com',...reminderMessage(label,start,hours,getText(p.Location),p['Contract status']?.select?.name==='Signed',Boolean(p['Preparation sent']?.date?.start))}),signal:AbortSignal.timeout(10000)});
  if(res.ok)await notion(env,'pages/'+row.id,'PATCH',{properties:{[field]:date(new Date(now).toISOString())}});
  else console.error('Reminder email rejected',res.status);
  }catch(e){console.error('Reminder failed',e?.name);}
