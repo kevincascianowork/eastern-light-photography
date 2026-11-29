@@ -218,13 +218,11 @@ test('admin archives, filters, restores and extends gallery without losing stora
  }finally{globalThis.fetch=prior;f.db.close()}
 });
 
-test('permanent deletion is admin-only, archive-and-backup gated, retryable, and scoped to one gallery',async()=>{
+test('permanent deletion is admin-only, backup gated, retryable, and scoped to one gallery',async()=>{
  const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),p='/api/galleries/'+f.gid,confirmation={confirm:'DELETE',backup_confirmed:true};
  try{
   f.db.prepare('INSERT INTO favorites VALUES(?,?,?)').run(f.gid,f.pid,ADDR);
   const blob=f.bucket.get('original');f.bucket.set('g/'+f.gid+'/orphan.jpg',blob);f.bucket.set('g/'+f.other+'/unrelated.jpg',blob);
-  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',confirmation)).status,409);
-  await req(f,ADMIN,p+'/archive',owner,'POST',{});
   assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'delete',backup_confirmed:true})).status,400);
   assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'DELETE'})).status,400);
   assert.equal((await req(f,ADMIN,p+'/delete',client,'POST',confirmation)).status,401);
@@ -243,7 +241,7 @@ test('permanent deletion is admin-only, archive-and-backup gated, retryable, and
  }finally{f.db.close()}
 });
 
-test('real gallery retention, Notion cleanup and payment safeguards remain enforced',async()=>{
+test('real gallery early deletion requires explicit approval and preserves Notion payment and contract records',async()=>{
  const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),p='/api/galleries/'+f.gid,project=crypto.randomUUID(),now=Date.now(),prior=globalThis.fetch;
  const row={id:project,parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:{Gallery:{url:CLIENT+'/?gallery='+f.gid},'Gallery ready':{checkbox:true},'Payment status':{select:{name:'Paid in full'}},'Contract status':{select:{name:'Signed'}}}},patches=[];
  f.env.NOTION_TOKEN='mock-token';globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.notion.com/v1/pages/'+project);if(opts.method==='PATCH'){patches.push(JSON.parse(opts.body));Object.assign(row.properties,JSON.parse(opts.body).properties)}return Response.json(row)};
@@ -256,9 +254,7 @@ test('real gallery retention, Notion cleanup and payment safeguards remain enfor
   await req(f,ADMIN,p+'/extend',owner,'POST',{days:30});
   assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);
   assert.equal(f.db.prepare('SELECT verified_at FROM galleries WHERE id=?').get(f.gid).verified_at,null);
-  await req(f,ADMIN,p+'/archive',owner,'POST',{});
-  f.db.prepare('UPDATE galleries SET released_at=?,notified_at=? WHERE id=?').run(now-366*86400000,now-366*86400000,f.gid);
-  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'DELETE',backup_confirmed:true})).status,200);
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'DELETE',backup_confirmed:true,early_deletion_confirmed:true})).status,200);
   assert.deepEqual(patches,[{properties:{Gallery:{url:null},'Gallery ready':{checkbox:false}}}]);
   assert.equal(row.properties['Contract status'].select.name,'Signed');assert.equal(row.properties['Payment status'].select.name,'Paid in full');
  }finally{globalThis.fetch=prior;f.db.close()}

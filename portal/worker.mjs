@@ -558,9 +558,8 @@ function adminView(env,g,storageBytes=0,photoCount=0){
 }
 async function permanentlyDelete(env,g,data){
  if(data.confirm!=='DELETE'||data.backup_confirmed!==true)fail(400,'Type DELETE and confirm your independent backup.');
- if(!g.archived_at&&!g.deleting_at)fail(409,'Archive this gallery before deleting it.');
- if(retentionUntil(g)>Date.now())fail(409,'Delivered client photos must be retained for at least 365 days after delivery.');
- const locked=await run(env,'UPDATE galleries SET deleting_at=COALESCE(deleting_at,?),verified_at=NULL WHERE id=? AND archived_at IS NOT NULL',Date.now(),g.id);
+ if(retentionUntil(g)>Date.now()&&data.early_deletion_confirmed!==true)fail(409,'Confirm early deletion and that you will meet any outstanding retention obligations.');
+ const now=Date.now(),locked=await run(env,'UPDATE galleries SET archived_at=COALESCE(archived_at,?),deleting_at=COALESCE(deleting_at,?),verified_at=NULL WHERE id=?',now,now,g.id);
  if(locked.meta.changes!==1)fail(409,'Gallery changed. Refresh before retrying.');
  try{
   // Clear only this gallery's current Notion link. Preserve delivery history,
@@ -713,7 +712,7 @@ export default {async fetch(req,env){
   if(path==='/api/session'&&req.method==='GET'){
    if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1',discounts:'v1'});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
-   return json({signed_in:!!s,role,gallery_management:'v3',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+   return json({signed_in:!!s,role,gallery_management:'v4',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }
   if(!s)fail(401,'Sign in to continue.');
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);
