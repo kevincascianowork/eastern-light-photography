@@ -11,6 +11,19 @@ const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'Cont
 const safe=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const validEmail=v=>typeof v==='string'&&v.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 const getText=p=>p?.rich_text?.map(t=>t.plain_text??t.text?.content??'').join('')||'';
+export function bookingPhone(payload){
+ const attendee=payload?.attendees?.[0]||{},responses=payload?.responses||{};
+ // Cal's native phone question is attendeePhoneNumber; webhook versions
+ // may also include the phone directly on the primary attendee.
+ const candidates=[responses.attendeePhoneNumber,responses.phoneNumber,responses.phone,attendee.phoneNumber,attendee.phone,attendee.attendeePhoneNumber];
+ for(let candidate of candidates){
+  if(candidate&&typeof candidate==='object')candidate=candidate.value;
+  if(typeof candidate!=='string')continue;
+  const phone=candidate.trim(),digits=phone.replace(/\D/g,'');
+  if(phone.length<=40&&/^[+\d().\s-]+$/.test(phone)&&digits.length>=7&&digits.length<=15)return phone;
+ }
+ return null;
+}
 async function notion(env,path,method,body){
  const res=await fetch('https://api.notion.com/v1/'+path,{method,headers:{Authorization:'Bearer '+env.NOTION_TOKEN,'Notion-Version':'2025-09-03','Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
  if(!res.ok)throw Error('Notion status '+res.status);
@@ -68,6 +81,7 @@ export async function bookingWebhook(request,env){
  if(key==='internal-payment-test-8f29'||(key==='internal-contract-test'&&(env.SIGNWELL_MODE!=='test'||a.email!==env.SIGNWELL_TEST_EMAIL)))return json({ok:true,ignored:true});
  const [label,category]=types[key]||[String(p.title||'Photography session').slice(0,150),'Other'];
  const props={'Booking UID':rt(uid),'Booking status':sel(canceled?'Canceled':kind==='BOOKING_RESCHEDULED'?'Rescheduled':'Confirmed'),'Booking updated':date(stamp.toISOString())};
+ const phone=bookingPhone(p);
  const rate=prices[key],existingPayment=current?.properties?.['Payment status']?.select?.name;
  if(paid){
   // A signed accepted booking-paid notification is the payment confirmation.
@@ -79,6 +93,7 @@ export async function bookingWebhook(request,env){
   // A late payment event must not reopen a canceled booking or overwrite rescheduled details.
   if(current){
    delete props['Booking UID'];delete props['Booking status'];delete props['Booking updated'];
+   if(phone&&!current.properties?.['Client phone']?.phone_number&&validEmail(a.email)&&a.email.toLowerCase()===String(current.properties['Client email']?.email||'').toLowerCase())props['Client phone']={phone_number:phone};
    await notion(env,'pages/'+current.id,'PATCH',{properties:props});
    return json({ok:true});
   }
@@ -87,6 +102,7 @@ export async function bookingWebhook(request,env){
  const start=new Date(p.startTime),end=new Date(p.endTime);
  if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start||!validEmail(a.email))return json({ok:false,code:'INVALID_BOOKING'},400);
  Object.assign(props,{'Shoot date':{date:{start:start.toISOString(),end:end.toISOString()}},'Client email':{email:a.email},'Client name':rt(a.name||'Client'),'Session type':rt(label),Service:sel(category)});
+ if(phone)props['Client phone']={phone_number:phone};
  if(!current||current.properties?.['Shoot date']?.date?.start!==start.toISOString())Object.assign(props,{'24h reminder sent':{date:null},'2h reminder sent':{date:null}});
  if(!current){props.Project={title:rt(label+' — '+(a.name||'Client')).rich_text};props.Stage=sel('Booked');props['Contract status']=sel('Not sent');if(rate){props.Quote={number:rate[0]};props.Deposit={number:rate[1]};if(!paid){props['Payment status']=sel(rate[1]?'Deposit pending':'Not requested');props['Total received']={number:0};}}}
  if(comp){
