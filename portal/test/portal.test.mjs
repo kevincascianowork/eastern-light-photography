@@ -460,3 +460,24 @@ test('manual access override is admin-only, durable and reversible',async()=>{
   assert.equal((await change('release')).status,409);
  }finally{f.db.close()}
 });
+
+test('live manual release works without Notion or Stripe and survives stale payment verification',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),other=await f.session(OTHER,'client'),p='/api/galleries/'+f.gid,download=p+'/photos/'+f.pid+'/web',route=p+'/access-status';
+ const previous=globalThis.fetch;globalThis.fetch=async()=>{throw Error('External providers must not be called')};
+ try{
+  f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.PORTAL_TEST_MODE='no';
+  f.db.prepare("UPDATE galleries SET test=0,project_id=?,state='ready',synced_at=NULL,notified_at=?,delivered_synced_at=?,verified_at=NULL,expires_at=? WHERE id=?").run(crypto.randomUUID(),Date.now(),Date.now(),Date.now()+30*86400000,f.gid);
+  assert.equal((await req(f,CLIENT,download,client)).status,403);
+  assert.equal((await req(f,ADMIN,route,owner,'POST',{mode:'release',reason:'Complimentary session'})).status,200);
+  assert.equal((await req(f,CLIENT,download,client)).status,200);
+  f.db.prepare('UPDATE galleries SET verified_at=NULL WHERE id=?').run(f.gid);
+  assert.equal((await req(f,CLIENT,download,client)).status,200);
+  assert.equal((await req(f,CLIENT,download,other)).status,404);
+  assert.equal((await req(f,ADMIN,p+'/recheck',owner,'POST',{})).status,200);
+  assert.equal((await req(f,CLIENT,download,client)).status,200);
+  f.env.PORTAL_DELIVERY_ENABLED='no';assert.equal((await req(f,CLIENT,download,client)).status,403);
+  f.env.PORTAL_DELIVERY_ENABLED='yes';
+  assert.equal((await req(f,ADMIN,route,owner,'POST',{mode:'hold',reason:'Hold'})).status,200);
+  assert.equal((await req(f,CLIENT,download,client)).status,403);
+ }finally{globalThis.fetch=previous;f.db.close()}
+});
