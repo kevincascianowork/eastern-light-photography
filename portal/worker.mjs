@@ -1,5 +1,6 @@
 import {shell,css,script} from './ui.mjs';
 import {makeZip,zipEntries} from './zip.mjs';
+import {preparationGuide,questionnaireText,richText} from './preparation.mjs';
 const CLIENT='clients.longislandphotoco.com', ADMIN='admin.longislandphotoco.com';
 const PROJECTS='426985ec-6c41-81a6-906a-000b5934bc6c', FROM='inquiry@longislandphotoco.com';
 const HOUR=3600000, DAY=24*HOUR, MAX_PHOTOS=500, MAX_BYTES=2_000_000_000;
@@ -79,7 +80,7 @@ async function hmac(env,value){const k=await crypto.subtle.importKey('raw',enc.e
 const eq=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<a.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0};
 async function rate(env,key){return (await env.AUTH_LIMIT.limit({key})).success}
 async function mail(env,to,subject,heading,body,action=null,idem=null,otp=false){
- const b=escaped(body),link=action?'<p style="margin:28px 0"><a style="padding:14px 22px;background:#22241f;color:#f1efe5;text-decoration:none;display:inline-block" href="'+escaped(action)+'">Open your client portal</a></p>':'';
+ const b=escaped(body).replace(/\n/g,'<br>'),link=action?'<p style="margin:28px 0"><a style="padding:14px 22px;background:#22241f;color:#f1efe5;text-decoration:none;display:inline-block" href="'+escaped(action)+'">'+(action.startsWith('https://'+ADMIN+'/')?'Open studio portal':'Open your client portal')+'</a></p>':'';
  const html='<!doctype html><html><body style="margin:0;background:#e3e1d4;color:#22241f;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" style="max-width:620px;background:#f1efe5"><tr><td align="center" style="background:#22241f;color:#f1efe5;padding:32px"><p style="font-size:11px;letter-spacing:2px">EST. 2026 · LONG ISLAND, NY</p><h1 style="font:normal 30px Georgia">LONG ISLAND PHOTO CO.</h1></td></tr><tr><td style="padding:32px"><h2 style="font:normal 30px Georgia">'+escaped(heading)+'</h2><p style="line-height:1.7">'+b+'</p>'+link+'<p>Kevin Catizone-Casciano<br>Long Island Photo Co.</p></td></tr><tr><td align="center" style="padding:24px;background:#22241f;color:#f1efe5">inquiry@longislandphotoco.com</td></tr></table></td></tr></table></body></html>';
  const payload=JSON.stringify({from:'Long Island Photo Co. <'+FROM+'>',to:[to],reply_to:FROM,subject,html,text:heading+'\n\n'+body+(action?'\n\n'+action:'')+'\n\nKevin Catizone-Casciano\nLong Island Photo Co.'});
  // A transient failure is retried immediately with the SAME request/key for OTPs.
@@ -102,7 +103,8 @@ async function startAuth(req,env,role){
  const window=Math.floor(Date.now()/HOUR),key=await sha(role+'|'+addr);
  const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<8',key,window);
  if(gate.meta.changes!==1)fail(429,'Too many code requests. Try again after the next hour.');
- const allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) LIMIT 1",addr,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL));
+ let allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) LIMIT 1",addr,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL));
+ if(!allowed&&role==='client'&&env.NOTION_TOKEN&&env.PORTAL_DELIVERY_ENABLED==='yes')try{allowed=(await preparationProjects(env,addr)).length>0}catch{console.warn('Preparation access lookup unavailable')}
  if(!allowed)return json({challenge:id}); // Do not reveal whether a client exists.
  // Rejection sampling for unbiased 6 digit codes.
  let n;do{n=crypto.getRandomValues(new Uint32Array(1))[0]}while(n>=4294000000);
@@ -245,6 +247,147 @@ async function advance(env,g,now=Date.now()){
   try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Gallery access ends soon | Long Island Photo Co.','A reminder to download your photographs.','Your gallery access ends within seven days. Please download your files and keep a personal backup.',galleryUrl(sent),'portal-expiry-'+sent.id+'-'+sent.expires_at);await run(env,'UPDATE galleries SET reminder_at=? WHERE id=? AND expires_at=?',now,sent.id,sent.expires_at)}catch{}
  }
 }
+const preparationUrl=id=>'https://'+CLIENT+'/?prepare='+id;
+const activeBooking=p=>p&&['Confirmed','Rescheduled'].includes(p.booking)&&!!rt(p.properties['Booking UID'])&&!['Closed','Delivered'].includes(p.properties.Stage?.select?.name)&&!['Refunded','Payment failed'].includes(p.payment);
+export function canPrepare(p,now=Date.now()){
+ return !!(activeBooking(p)&&Date.parse(p.date)>now&&(['Deposit paid','Paid in full'].includes(p.payment)&&Number(p.properties.Deposit?.number)>0&&p.received>=p.properties.Deposit.number||p.payment==='Not requested'&&p.properties.Deposit?.number===0&&/consultation/i.test(rt(p.properties['Session type']))));
+}
+const guideFor=p=>preparationGuide(p.properties.Service?.select?.name,rt(p.properties['Session type']));
+const prepView=p=>({id:p.id,title:p.title,date:p.date,submitted:p.properties['Preparation submitted']?.date?.start||null,guide:guideFor(p)});
+const confirmedFilter={or:[{property:'Booking status',select:{equals:'Confirmed'}},{property:'Booking status',select:{equals:'Rescheduled'}}]};
+async function preparationProjects(env,addr){
+ const rows=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{and:[confirmedFilter,{property:'Client email',email:{equals:addr}},{property:'Shoot date',date:{after:new Date().toISOString()}}]},page_size:50});
+ return rows.results.map(projectInfo).filter(p=>canPrepare(p)&&p.client_email===addr);
+}
+async function prepRoute(req,env,s,path){
+ if(path==='/api/preparation'&&req.method==='GET')return json({projects:(await preparationProjects(env,s.email)).map(prepView)});
+ const m=path.match(/^\/api\/preparation\/([a-f0-9-]{36})$/i);if(!m||!validId(m[1]))fail(404,'Project not found.');
+ const p=projectInfo(await notion(env,'pages/'+m[1]));if(!canPrepare(p)||p.client_email!==s.email)fail(404,'Project not found or preparation has ended.');
+ if(req.method==='GET')return json({project:prepView(p),response:rt(p.properties['Session questionnaire'])});
+ if(req.method==='POST'){
+  if(!await rate(env,'prep:'+await sha(s.email)))fail(429,'Please wait a minute before submitting again.');
+  let value;try{value=questionnaireText(guideFor(p),(await readJson(req)).answers)}catch(e){fail(400,e.message)}
+  await notion(env,'pages/'+p.id,'PATCH',{properties:{'Session questionnaire':richText(value),'Preparation submitted':{date:{start:new Date().toISOString()}}}});
+  return json({ok:true});
+ }
+ fail(404,'Not found.');
+}
+async function preparationJob(env,now){
+ const since=Date.parse(env.PORTAL_PREPARATION_LIVE_FROM||'');
+ if(!Number.isFinite(since)||env.PORTAL_DELIVERY_ENABLED!=='yes'||!env.NOTION_TOKEN)return;
+ const result=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{and:[confirmedFilter,{timestamp:'created_time',created_time:{on_or_after:new Date(since).toISOString()}},{property:'Shoot date',date:{after:new Date(now).toISOString()}},{property:'Preparation sent',date:{is_empty:true}},{or:[{property:'Payment status',select:{equals:'Deposit paid'}},{property:'Payment status',select:{equals:'Paid in full'}},{property:'Payment status',select:{equals:'Not requested'}}]}]},page_size:30,sorts:[{timestamp:'created_time',direction:'ascending'}]});
+ let processed=0;
+ for(const row of result.results){
+  const p=projectInfo(row);if(!canPrepare(p,now)||!Number.isFinite(Date.parse(row.created_time))||Date.parse(row.created_time)<since||p.properties['Preparation sent']?.date?.start)continue;
+  if(processed++>=3)break;
+  try{
+   const g=guideFor(p),body='Thank you for booking with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us plan; final pricing, location, usage and contract terms will be agreed separately.\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
+   await run(env,'INSERT OR IGNORE INTO preparation_mail(project_id,claimed_at,client_email,payload) VALUES(?,?,?,?)',p.id,now,p.client_email,body);
+   const item=await first(env,'SELECT * FROM preparation_mail WHERE project_id=?',p.id);
+   if(!item||item.client_email!==p.client_email)continue;
+   if(!item.sent_at){
+    // Do not retry an ambiguous send beyond the provider's idempotency window.
+    if(now-item.claimed_at>23*HOUR){console.warn('Preparation email needs manual review');continue}
+    const id=await mail(env,item.client_email,'Prepare for your photography session | Long Island Photo Co.','Let’s prepare for your session.',item.payload,preparationUrl(p.id),'portal-prep-'+p.id);
+    if(!id)throw Error('Preparation email acknowledgement missing');
+    await run(env,'UPDATE preparation_mail SET sent_at=? WHERE project_id=? AND sent_at IS NULL',now,p.id);
+   }
+   const sent=await first(env,'SELECT sent_at FROM preparation_mail WHERE project_id=?',p.id);
+   if(sent?.sent_at)await notion(env,'pages/'+p.id,'PATCH',{properties:{'Preparation sent':{date:{start:new Date(sent.sent_at).toISOString()}}}});
+  }catch{console.warn('Preparation invitation sync pending')}
+ }
+}
+export function canProof(p){return !!(activeBooking(p)&&['Deposit paid','Paid in full'].includes(p.payment)&&p.contract==='Signed'&&Number(p.properties.Deposit?.number)>0&&p.received>=p.properties.Deposit.number)}
+const proofVisible=g=>!g.test&&!g.archived_at&&!g.deleting_at&&g.state==='draft'&&['open','submitted'].includes(g.proof_state);
+async function proofVerify(env,g){let p;try{p=await getProject(env,g)}catch(e){await run(env,'UPDATE galleries SET proof_verified_at=NULL WHERE id=?',g.id);throw e}if(!canProof(p)){await run(env,'UPDATE galleries SET proof_verified_at=NULL WHERE id=?',g.id);fail(403,'Proofing is unavailable until the booking, deposit and contract are confirmed.')}await run(env,'UPDATE galleries SET proof_verified_at=? WHERE id=?',Date.now(),g.id);return p}
+const selectedIds=g=>{try{return JSON.parse(g.proof_selections||'[]')}catch{return []}};
+const proofRows=(env,g)=>all(env,'SELECT id,filename,size FROM proof_photos WHERE gallery_id=? ORDER BY created_at,id',g.id);
+const proofView=g=>({state:g.proof_state,version:g.proof_version,limit:g.proof_limit,selected:selectedIds(g),submitted:g.proof_submitted_at,notified:!!g.proof_notified_at,synced:!!g.proof_synced_at});
+async function proofSync(env,g){
+ if(!proofVisible(g)||env.PORTAL_DELIVERY_ENABLED!=='yes')return;
+ await proofVerify(env,g);
+ if(g.proof_state==='open'&&!g.proof_notified_at){
+  if(Date.now()-g.proof_opened_at>23*HOUR){console.warn('Proof invitation needs manual review');return}
+  const id=await mail(env,g.client_email,'Select your photographs | Long Island Photo Co.','Your proofs are ready.','Your private watermarked previews are available for review. Choose your favorite images within the selection limit and submit them for editing. These are previews only; finished downloads remain subject to your agreement and final payment.',galleryUrl(g),'proof-open-'+g.id+'-'+g.proof_version);
+  if(!id)throw Error('Proof email acknowledgement missing');
+  await run(env,'UPDATE galleries SET proof_notified_at=? WHERE id=? AND proof_version=?',Date.now(),g.id,g.proof_version);
+ }
+ if(!g.proof_synced_at){
+  const chosen=new Set(selectedIds(g)),photos=await proofRows(env,g),names=photos.filter(p=>chosen.has(p.id)).map(p=>p.filename);
+  await notion(env,'pages/'+g.project_id,'PATCH',{properties:{'Proofing status':richText(g.proof_state==='submitted'?'Selections submitted':'Awaiting client selections'),'Proof selections':richText(names.join('\n')),'Proof submitted':{date:g.proof_submitted_at?{start:new Date(g.proof_submitted_at).toISOString()}:null}}});
+  const stamped=await run(env,'UPDATE galleries SET proof_synced_at=? WHERE id=? AND proof_version=? AND proof_state=?',Date.now(),g.id,g.proof_version,g.proof_state);if(stamped.meta.changes!==1)await run(env,'UPDATE galleries SET proof_synced_at=NULL WHERE id=?',g.id);
+ }
+ if(g.proof_state==='submitted'&&!g.proof_admin_notified_at){
+  if(Date.now()-g.proof_submitted_at>23*HOUR){console.warn('Proof selection notification needs manual review');return}
+  const id=await mail(env,email(env.PORTAL_ADMIN_EMAIL),'Client proof selections received | Long Island Photo Co.','Client selections are ready.',g.client_name+' submitted '+selectedIds(g).length+' image selections. Open the studio portal to review the filenames and prepare the final edited photographs.', 'https://'+ADMIN+'/?gallery='+g.id,'proof-submit-'+g.id+'-'+g.proof_version);
+  if(!id)throw Error('Proof selection acknowledgement missing');
+  await run(env,'UPDATE galleries SET proof_admin_notified_at=? WHERE id=? AND proof_version=?',Date.now(),g.id,g.proof_version);
+ }
+}
+async function proofJob(env){
+ const gs=await all(env,"SELECT * FROM galleries WHERE test=0 AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL AND ((proof_state='open' AND (proof_notified_at IS NULL OR proof_synced_at IS NULL)) OR (proof_state='submitted' AND (proof_admin_notified_at IS NULL OR proof_synced_at IS NULL))) ORDER BY proof_opened_at LIMIT 3");
+ for(const g of gs)try{await proofSync(env,g)}catch{console.warn('Proofing sync pending')}
+}
+async function clientProof(req,env,g,sub){
+ if(!proofVisible(g)||env.PORTAL_DELIVERY_ENABLED!=='yes')fail(404,'Proofs unavailable.');
+ if(sub==='proof'&&req.method==='GET'){await proofVerify(env,g);return json({proof:proofView(g),photos:await proofRows(env,g)})}
+ if(sub==='proof/submit'&&req.method==='POST'){
+  if(g.proof_state!=='open')fail(409,'Your selections have already been submitted.');
+  await proofVerify(env,g);
+  const {ids,version}=await readJson(req);
+  if(version!==g.proof_version)fail(409,'Proofing was reopened. Refresh the gallery.');
+  if(!Array.isArray(ids)||!ids.length||ids.length>200||ids.some(id=>!validId(id))||new Set(ids).size!==ids.length||(g.proof_limit&&ids.length>g.proof_limit))fail(400,'Choose a valid selection within the stated limit.');
+  const photos=await proofRows(env,g),actual=new Set(photos.map(p=>p.id));if(ids.some(id=>!actual.has(id)))fail(400,'One or more photographs are not available.');
+  const now=Date.now(),r=await run(env,"UPDATE galleries SET proof_state='submitted',proof_selections=?,proof_submitted_at=?,proof_synced_at=NULL,proof_admin_notified_at=NULL WHERE id=? AND proof_state='open' AND proof_version=? AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL",JSON.stringify(ids),now,g.id,g.proof_version);
+  if(r.meta.changes!==1)fail(409,'Proofing changed. Please reload.');
+  try{await proofSync(env,await first(env,'SELECT * FROM galleries WHERE id=?',g.id))}catch{console.warn('Proofing submission sync pending')}
+  return json({ok:true});
+ }
+ const m=sub.match(/^proof\/([a-f0-9-]{36})$/i);
+ if(m&&validId(m[1])&&req.method==='GET'){
+  if(!(g.proof_verified_at>Date.now()-30*60000))fail(403,'Refresh the proof gallery to continue.');
+  const p=await first(env,'SELECT * FROM proof_photos WHERE gallery_id=? AND id=?',g.id,m[1]);if(!p)fail(404,'Proof unavailable.');
+  const o=await env.GALLERIES.get(p.proof_key);if(!o)fail(404,'Proof unavailable.');
+  return response(o.body,200,{'Content-Type':'image/jpeg','Content-Length':String(o.size),'Content-Disposition':'inline'});
+ }
+ fail(404,'Not found.');
+}
+async function adminProof(req,env,g,sub){
+ if(g.test||g.archived_at||g.deleting_at||g.state==='revoked')fail(409,'Proofing is unavailable for this gallery.');
+ const photos=await proofRows(env,g);
+ if(sub==='proof'&&req.method==='GET')return json({proof:proofView(g),photos});
+ const m=sub.match(/^proof\/([a-f0-9-]{36})(?:\/remove)?$/i);
+ if(m&&validId(m[1])&&req.method==='GET'){const p=await first(env,'SELECT * FROM proof_photos WHERE gallery_id=? AND id=?',g.id,m[1]);if(!p)fail(404,'Proof unavailable.');const o=await env.GALLERIES.get(p.proof_key);if(!o)fail(404,'Proof unavailable.');return response(o.body,200,{'Content-Type':'image/jpeg','Content-Length':String(o.size)})}
+ if(g.state!=='draft')fail(409,'Only draft galleries can be edited.');
+ if(sub==='proof/upload'&&req.method==='POST'){
+  if(g.proof_state!=='off')fail(409,'Upload proofs before opening proofing.');
+  const len=Number(req.headers.get('Content-Length'));if(!Number.isFinite(len)||len<=0||len>2_100_000)fail(413,'Maximum proof upload size is 2 MB.');
+  const form=await req.formData(),f=form.get('proof');
+  if(!await validFile(f,2_000_000))fail(400,'Upload a watermarked proof JPEG.');
+  const id=uuid(),key='g/'+g.id+'/proof/'+id+'.jpg',filename=clean(f.name,120).replace(/[^a-zA-Z0-9._ -]/g,'_');
+  if(photos.length>=200)fail(413,'Maximum 200 proof images.');
+  await env.GALLERIES.put(key,f,{httpMetadata:{contentType:'image/jpeg'}});
+  try{const added=await run(env,"INSERT INTO proof_photos(id,gallery_id,filename,proof_key,size,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM galleries WHERE id=? AND proof_state='off' AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL) AND (SELECT COUNT(*) FROM proof_photos WHERE gallery_id=?)<200",id,g.id,filename,key,f.size,Date.now(),g.id,g.id);if(added.meta.changes!==1)fail(409,'Proofing changed or limit reached.')}catch(e){await env.GALLERIES.delete(key);throw e}
+  return json({ok:true},201);
+ }
+ if(m&&sub.endsWith('/remove')&&req.method==='POST'){
+  const p=await first(env,'SELECT * FROM proof_photos WHERE gallery_id=? AND id=?',g.id,m[1]);if(!p)fail(404,'Proof unavailable.');
+  const r=await run(env,"DELETE FROM proof_photos WHERE id=? AND gallery_id=? AND EXISTS(SELECT 1 FROM galleries WHERE id=? AND proof_state='off' AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL)",p.id,g.id,g.id);if(r.meta.changes!==1)fail(409,'Proofing is already open.');await env.GALLERIES.delete(p.proof_key);return json({ok:true});
+ }
+ if(sub==='proof/open'&&req.method==='POST'){
+  if(env.PORTAL_DELIVERY_ENABLED!=='yes')fail(409,'Portal delivery is paused.');
+  if(!['off','submitted'].includes(g.proof_state)||!photos.length)fail(409,'Upload proof images or wait for the client to submit.');
+  const {limit}=await readJson(req);if(!Number.isInteger(limit)||limit<1||limit>photos.length)fail(400,'Set a selection limit between 1 and the number of proofs.');
+  await proofVerify(env,g);
+  const r=await run(env,"UPDATE galleries SET proof_state='open',proof_limit=?,proof_version=proof_version+1,proof_opened_at=?,proof_notified_at=NULL,proof_submitted_at=NULL,proof_selections='[]',proof_synced_at=NULL,proof_admin_notified_at=NULL WHERE id=? AND proof_version=? AND proof_state IN ('off','submitted') AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL AND (SELECT COUNT(*) FROM proof_photos WHERE gallery_id=?)>=?",limit,Date.now(),g.id,g.proof_version,g.id,limit);
+  if(r.meta.changes!==1)fail(409,'Proofing changed. Refresh first.');
+  try{await proofSync(env,await first(env,'SELECT * FROM galleries WHERE id=?',g.id))}catch{console.warn('Proofing invitation sync pending')}
+  return json({ok:true});
+ }
+ fail(404,'Not found.');
+}
+
+async function prepAndProofJob(env){if(!configured(env))return;try{await preparationJob(env,Date.now())}catch{console.warn('Preparation scheduler unavailable')}try{await proofJob(env)}catch{console.warn('Proof scheduler unavailable')}}
 async function job(env){
  if(!configured(env))return;const now=Date.now();
  await run(env,'DELETE FROM challenges WHERE expires_at<=?',now);
@@ -255,8 +398,9 @@ async function job(env){
  const gs=await all(env,"SELECT * FROM galleries WHERE state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR ?=1) AND (expires_at IS NULL OR expires_at>?) ORDER BY COALESCE(checked_at,0),created_at LIMIT 8",Number(testEnabled(env)),now);
  for(const g of gs)try{await advance(env,g,now)}catch{console.error('Portal gallery job failed')}
 }
-function view(g){return {id:g.id,title:g.title,client_name:g.client_name,state:g.state,available:available(g),expires_at:g.expires_at,test:!!g.test}}
+function view(g){return {id:g.id,title:g.title,client_name:g.client_name,state:g.state,available:available(g),expires_at:g.expires_at,test:!!g.test,proof_state:!g.test&&g.state==='draft'?g.proof_state:'off'}}
 async function clientRoute(req,env,s,path){
+ if(path==='/api/preparation'||path.startsWith('/api/preparation/'))return prepRoute(req,env,s,path);
  if(path==='/api/galleries'&&req.method==='GET'){
   const gs=await all(env,"SELECT * FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) ORDER BY created_at DESC",s.email,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL));
   return json({galleries:gs.map(g=>({...view(g),available:available(g)&&(g.test?testEnabled(env):env.PORTAL_DELIVERY_ENABLED==='yes')}))});
@@ -265,6 +409,7 @@ async function clientRoute(req,env,s,path){
  const g=await first(env,"SELECT * FROM galleries WHERE id=? AND client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL",m[1],s.email);if(!g)fail(404,'Gallery not found.');
  const sub=m[2]||'';
  if(g.test&&(!testEnabled(env)||g.client_email!==email(env.PORTAL_TEST_EMAIL)))fail(404,'Gallery not found.');
+ if(sub==='proof'||sub.startsWith('proof/'))return clientProof(req,env,g,sub);
  if(!sub&&req.method==='GET'){
   let details=null;if(!g.test)try{const p=await getProject(env,g);details={date:p.date,total:p.total,received:p.received,payment:p.payment,contract:p.contract,invoice:p.invoice,agreement:p.agreement}}catch{}
   const photos=available(g)&&(g.test||env.PORTAL_DELIVERY_ENABLED==='yes')?await all(env,'SELECT p.id,p.filename,p.original_size,EXISTS(SELECT 1 FROM favorites f WHERE f.gallery_id=p.gallery_id AND f.photo_id=p.id AND f.client_email=?) AS favorite FROM photos p WHERE p.gallery_id=? ORDER BY p.created_at,p.id',s.email,g.id):[];
@@ -325,6 +470,7 @@ async function permanentlyDelete(env,g,data){
   await env.DB.batch([
    env.DB.prepare('DELETE FROM favorites WHERE gallery_id=?').bind(g.id),
    env.DB.prepare('DELETE FROM photos WHERE gallery_id=?').bind(g.id),
+   env.DB.prepare('DELETE FROM proof_photos WHERE gallery_id=?').bind(g.id),
    env.DB.prepare('DELETE FROM galleries WHERE id=? AND deleting_at IS NOT NULL').bind(g.id)
   ]);
  }catch(e){
@@ -336,7 +482,7 @@ async function permanentlyDelete(env,g,data){
 }
 async function adminRoute(req,env,s,path){
  if(path==='/api/galleries'&&req.method==='GET'){
-  const gs=await all(env,'SELECT g.*, COALESCE(p.photo_count,0) AS photo_count,COALESCE(p.storage_bytes,0) AS storage_bytes FROM galleries g LEFT JOIN (SELECT gallery_id,COUNT(*) AS photo_count,SUM(original_size+web_size) AS storage_bytes FROM photos GROUP BY gallery_id) p ON p.gallery_id=g.id ORDER BY created_at DESC');
+  const gs=await all(env,'SELECT g.*, COALESCE(p.photo_count,0) AS photo_count,COALESCE(p.storage_bytes,0)+COALESCE(pr.proof_bytes,0) AS storage_bytes FROM galleries g LEFT JOIN (SELECT gallery_id,COUNT(*) AS photo_count,SUM(original_size+web_size) AS storage_bytes FROM photos GROUP BY gallery_id) p ON p.gallery_id=g.id LEFT JOIN (SELECT gallery_id,SUM(size) AS proof_bytes FROM proof_photos GROUP BY gallery_id) pr ON pr.gallery_id=g.id ORDER BY created_at DESC');
   return json({test_enabled:testEnabled(env),delivery_status:deliveryStatus(env),galleries:gs.map(g=>adminView(env,g,g.storage_bytes,g.photo_count)),storage:{bytes:gs.reduce((n,g)=>n+g.storage_bytes,0),photos:gs.reduce((n,g)=>n+g.photo_count,0),archived:gs.filter(g=>g.archived_at).length}});
  }
  if(path==='/api/projects'&&req.method==='GET'){
@@ -353,7 +499,8 @@ async function adminRoute(req,env,s,path){
  const m=path.match(/^\/api\/galleries\/([a-f0-9-]{36})(?:\/(.*))?$/i);if(!m||!validId(m[1]))fail(404,'Not found.');
  const g=await first(env,'SELECT * FROM galleries WHERE id=?',m[1]);if(!g)fail(404,'Gallery not found.');
  const sub=m[2]||'';
- if(!sub&&req.method==='GET'){const ps=await all(env,'SELECT id,filename,original_size,web_size,(SELECT COUNT(*) FROM favorites f WHERE f.photo_id=p.id) AS favorite FROM photos p WHERE gallery_id=? ORDER BY created_at,id',g.id);return json({gallery:adminView(env,g,ps.reduce((n,p)=>n+p.original_size+p.web_size,0),ps.length),photos:ps,link:galleryUrl(g)})}
+ if(sub==='proof'||sub.startsWith('proof/'))return adminProof(req,env,g,sub);
+ if(!sub&&req.method==='GET'){const proofBytes=await first(env,'SELECT COALESCE(SUM(size),0) AS size FROM proof_photos WHERE gallery_id=?',g.id);const ps=await all(env,'SELECT id,filename,original_size,web_size,(SELECT COUNT(*) FROM favorites f WHERE f.photo_id=p.id) AS favorite FROM photos p WHERE gallery_id=? ORDER BY created_at,id',g.id);return json({gallery:adminView(env,g,ps.reduce((n,p)=>n+p.original_size+p.web_size,0)+proofBytes.size,ps.length),photos:ps,link:galleryUrl(g)})}
  if(sub==='delete'&&req.method==='POST')return permanentlyDelete(env,g,await readJson(req));
  if(g.deleting_at)fail(409,'Deletion is in progress. Retry permanent deletion.');
  if(g.test&&!testEnabled(env)&&req.method!=='GET'&&!['archive','revoke'].includes(sub))fail(409,'This retired test gallery cannot be reactivated. Archive or delete it instead.');
@@ -395,9 +542,11 @@ async function adminRoute(req,env,s,path){
  }
  if(sub==='ready'&&req.method==='POST'){
   if(g.state!=='draft')fail(409,'Gallery is not a draft.');
+  if(g.proof_state==='open')fail(409,'Wait for client proof selections before preparing delivery.');
+  if(g.proof_state==='submitted'&&!g.proof_synced_at)fail(409,'Wait for selections to sync to Notion before preparing delivery.');
   if(!await first(env,'SELECT id FROM photos WHERE gallery_id=? LIMIT 1',g.id))fail(400,'Upload photographs first.');
   if(!g.test)await getProject(env,g);
-  await run(env,"UPDATE galleries SET state='ready' WHERE id=? AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL",g.id);
+  const marked=await run(env,"UPDATE galleries SET state='ready' WHERE id=? AND state='draft' AND (proof_state='off' OR (proof_state='submitted' AND proof_synced_at IS NOT NULL)) AND archived_at IS NULL AND deleting_at IS NULL",g.id);if(marked.meta.changes!==1)fail(409,'Gallery changed; refresh and try again.');
   const fresh=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);await advance(env,fresh);return json({ok:true});
  }
  if(sub==='recheck'&&req.method==='POST'){await advance(env,g);return json({ok:true})}
@@ -431,13 +580,13 @@ export default {async fetch(req,env){
   if(path==='/api/admin-pin/login'&&req.method==='POST'&&role==='admin')return await pinSignIn(req,env);
   const s=await session(req,env,role);
   if(path==='/api/session'&&req.method==='GET'){
-   if(role!=='admin')return json({signed_in:!!s,role});
+   if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1'});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
-   return json({signed_in:!!s,role,gallery_management:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+   return json({signed_in:!!s,role,gallery_management:'v1',preparation:'v1',proofing:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }
   if(!s)fail(401,'Sign in to continue.');
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);
   if(path==='/api/sign-out'&&req.method==='POST'){await run(env,'DELETE FROM sessions WHERE digest=?',s.digest);return json({ok:true},200,{'Set-Cookie':cookie('',0)})}
   return await (role==='admin'?adminRoute:clientRoute)(req,env,s,path);
  }catch(e){if(e instanceof Failure)return json({error:e.message},e.status);console.error('Portal request failed');return json({error:'Something went wrong. Please try again or contact us.'},502)}
-},async scheduled(controller,env,ctx){ctx.waitUntil(job(env).catch(()=>console.error('Portal scheduled job failed')))}};
+},async scheduled(controller,env,ctx){ctx.waitUntil((controller.cron==='5,20,35,50 * * * *'?prepAndProofJob(env):job(env)).catch(()=>console.error('Portal scheduled job failed')))}};

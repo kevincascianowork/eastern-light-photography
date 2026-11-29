@@ -9,7 +9,7 @@ const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longis
 const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
- const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
+ const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
  const env={DB:{async batch(stmts){db.exec('BEGIN');try{const results=[];for(const st of stmts)results.push(await st.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}},prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){for(const key of Array.isArray(k)?k:[k])bucket.delete(key)},async list({prefix}){const keys=[...bucket.keys()].filter(k=>k.startsWith(prefix));return {objects:keys.slice(0,1000).map(key=>({key})),truncated:keys.length>1000}}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,PORTAL_TEST_MODE:'yes',RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
  const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
@@ -291,7 +291,7 @@ test('production retires all isolated test paths without removing stored galleri
  const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),path='/api/galleries/'+f.gid,prev=globalThis.fetch;let calls=0;
  f.env.PORTAL_DELIVERY_ENABLED='yes'; // Even stale explicit test mode cannot override production delivery.
  f.env.NOTION_TOKEN='mock-token';f.env.STRIPE_PORTAL_READ_KEY='rk_live_mock';
- globalThis.fetch=async()=>{calls++;throw Error('No provider request expected for retired tests')};
+ globalThis.fetch=async(url)=>{if(url.includes('/data_sources/')&&url.endsWith('/query'))return Response.json({results:[]});calls++;throw Error('No provider request expected for retired tests')};
  try{
   const session=await(await req(f,ADMIN,'/api/session')).json();assert.equal(session.test_mode,false);assert.equal(session.delivery_status,'configured');
   assert.equal((await req(f,ADMIN,'/api/galleries',owner,'POST',{test:true})).status,403);
@@ -313,4 +313,74 @@ test('production retires all isolated test paths without removing stored galleri
   assert.equal((await(await req(f,ADMIN,'/api/session')).json()).test_mode,false);
   assert.equal((await req(f,ADMIN,'/api/galleries',owner,'POST',{test:true})).status,403);
  }finally{globalThis.fetch=prev;f.db.close()}
+});
+
+function prepFixture(addr=ADDR,overrides={}){
+ const project=crypto.randomUUID(),now=Date.now();
+ return {id:project,created_time:new Date(now-10000).toISOString(),parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:{
+  Project:{title:[{plain_text:'Portrait session'}]},'Client name':{rich_text:[{plain_text:'Client name'}]},'Client email':{email:addr},'Booking UID':{rich_text:[{plain_text:'production-booking-abc'}]},'Booking status':{select:{name:'Confirmed'}},'Payment status':{select:{name:'Deposit paid'}},'Total received':{number:50},Deposit:{number:50},'Shoot date':{date:{start:new Date(now+86400000).toISOString()}},Service:{select:{name:'Portraits & Headshots'}},'Session type':{rich_text:[{plain_text:'Individual headshots'}]},'Contract status':{select:{name:'Signed'}},'Final project price':{number:200},Stage:{select:{name:'Booked'}},Gallery:{url:null},...overrides}};
+}
+test('preparation portal authenticates booked clients before a gallery exists and writes only questionnaire fields',async()=>{
+ const f=fixture(),row=prepFixture('new-client@example.com'),client=await f.session('new-client@example.com','client'),other=await f.session(OTHER,'client'),previous=globalThis.fetch;
+ f.env.NOTION_TOKEN='mock';f.env.PORTAL_DELIVERY_ENABLED='yes';let messages=[],patches=[];
+ globalThis.fetch=async(url,opts)=>{
+  if(url.includes('api.resend.com')){messages.push(JSON.parse(opts.body));return Response.json({id:'mock'})}
+  if(url.endsWith('/query'))return Response.json({results:[row]}); // even a broad provider result is filtered again
+  assert.equal(url,'https://api.notion.com/v1/pages/'+row.id);
+  if(opts.method==='PATCH'){const p=JSON.parse(opts.body).properties;patches.push(p);Object.assign(row.properties,p)}
+  return Response.json(row);
+ };
+ try{
+  const x=await req(f,CLIENT,'/api/sign-in',null,'POST',{email:row.properties['Client email'].email});assert.equal(x.status,200);assert.equal(messages.length,1);assert.equal(messages[0].to[0],'new-client@example.com');
+  const list=await(await req(f,CLIENT,'/api/preparation',client)).json();assert.equal(list.projects.length,1);assert.equal(list.projects[0].guide.title,'Headshots');
+  assert.deepEqual((await(await req(f,CLIENT,'/api/preparation',other)).json()).projects,[]);
+  const path='/api/preparation/'+row.id;assert.equal((await req(f,CLIENT,path)).status,401);assert.equal((await req(f,CLIENT,path,other)).status,404);
+  assert.equal((await req(f,CLIENT,path,client,'POST',{answers:{goals:'professional',use:'web',price:'1'}})).status,400);
+  assert.equal((await req(f,CLIENT,path,client,'POST',{answers:{goals:'professional'}})).status,400);
+  assert.equal((await req(f,CLIENT,path,client,'POST',{answers:{goals:'Professional headshot',use:'Website',location:'Proposed location'}})).status,200);
+  assert.deepEqual(Object.keys(patches[0]).sort(),['Preparation submitted','Session questionnaire']);assert.equal(row.properties['Final project price'].number,200);
+  assert.match((await(await req(f,CLIENT,path,client)).json()).response,/Proposed location/);
+  row.properties['Booking status'].select.name='Canceled';assert.equal((await req(f,CLIENT,path,client)).status,404);
+ }finally{globalThis.fetch=previous;f.db.close()}
+});
+test('scheduled invitations send once to eligible new bookings, skip old, internal, pending and canceled rows',async()=>{
+ const f=fixture(),row=prepFixture(),old=prepFixture(),internal=prepFixture(OTHER,{'Booking UID':{rich_text:[{plain_text:'internal-contract-test'}]}}),pending=prepFixture(OTHER,{'Payment status':{select:{name:'Deposit pending'}}}),canceled=prepFixture(OTHER,{'Booking status':{select:{name:'Canceled'}}}),previous=globalThis.fetch;
+ const now=Date.now();old.created_time=new Date(now-86400000).toISOString();f.env.PORTAL_PREPARATION_LIVE_FROM=new Date(now-60000).toISOString();f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.NOTION_TOKEN='mock';
+ let sent=[],patches=[];globalThis.fetch=async(url,opts)=>{
+  if(url.includes('api.resend.com')){sent.push({payload:JSON.parse(opts.body),key:opts.headers['Idempotency-Key']});return Response.json({id:'mock'})}
+  if(url.endsWith('/query'))return Response.json({results:[row,old,internal,pending,canceled]}); // mock returns all, no reliance on query filtering
+  assert.equal(url,'https://api.notion.com/v1/pages/'+row.id);patches.push(JSON.parse(opts.body).properties);return Response.json(row)
+ };
+ try{for(let i=0;i<2;i++){let task;await worker.scheduled({cron:'5,20,35,50 * * * *'},f.env,{waitUntil(p){task=p}});await task}
+ assert.equal(sent.length,1);assert.equal(sent[0].payload.to[0],ADDR);assert.match(sent[0].payload.html,/LONG ISLAND PHOTO CO\./);assert.match(sent[0].payload.text,/\?prepare=/);assert.equal(sent[0].key,'portal-prep-'+row.id);assert.equal(patches.length,2);assert.deepEqual(Object.keys(patches[0]),['Preparation sent']);
+ }finally{globalThis.fetch=previous;f.db.close()}
+});
+test('private proofing is distinct from final delivery; selection authorization, limit and round locking enforced',async()=>{
+ const f=fixture(),row=prepFixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),other=await f.session(OTHER,'client'),previous=globalThis.fetch;
+ f.env.NOTION_TOKEN='mock';f.env.PORTAL_DELIVERY_ENABLED='yes';let sent=[],patches=[];
+ globalThis.fetch=async(url,opts)=>{if(url.includes('api.resend.com')){sent.push(JSON.parse(opts.body));return Response.json({id:'mock'})}assert.equal(url,'https://api.notion.com/v1/pages/'+row.id);if(opts.method==='PATCH'){patches.push(JSON.parse(opts.body).properties);Object.assign(row.properties,patches.at(-1))}return Response.json(row)};
+ try{
+  const {id}=await(await req(f,ADMIN,'/api/galleries',owner,'POST',{project_id:row.id})).json(),path='/api/galleries/'+id,proof=path+'/proof';
+  const file=new File([new Uint8Array([255,216,255,217])],'proof-01.jpg',{type:'image/jpeg'});for(let i=0;i<2;i++){const data=new FormData();data.set('proof',file);const r=await worker.fetch(new Request(ADMIN+proof+'/upload',{method:'POST',headers:{Cookie:owner,Origin:ADMIN,'Content-Length':'500'},body:data}),f.env);assert.equal(r.status,201)}
+  const items=(await(await req(f,ADMIN,proof,owner)).json()).photos;assert.equal(items.length,2);
+  assert.equal((await req(f,CLIENT,proof,client)).status,404);
+  row.properties['Contract status'].select.name='Not sent';assert.equal((await req(f,ADMIN,proof+'/open',owner,'POST',{limit:1})).status,403);assert.equal(sent.length,0);
+  row.properties['Contract status'].select.name='Signed';
+  assert.equal((await req(f,ADMIN,proof+'/open',owner,'POST',{limit:1})).status,200);assert.equal(sent.length,1);assert.equal(sent[0].to[0],ADDR);
+  assert.equal((await req(f,CLIENT,proof,other)).status,404);
+  const data=await(await req(f,CLIENT,proof,client)).json();assert.equal(data.proof.state,'open');
+  assert.equal((await req(f,CLIENT,proof+'/'+items[0].id,client)).status,200);assert.equal((await req(f,CLIENT,proof+'/'+items[0].id,other)).status,404);
+  assert.equal((await req(f,CLIENT,path+'/download/original/1',client)).status,403);
+  assert.equal((await req(f,CLIENT,path+'/photos/'+items[0].id+'/web',client)).status,403);
+  assert.equal((await req(f,ADMIN,path+'/ready',owner,'POST',{})).status,409);
+  assert.equal((await req(f,CLIENT,proof+'/submit',client,'POST',{version:data.proof.version,ids:items.map(p=>p.id)})).status,400);
+  assert.equal((await req(f,CLIENT,proof+'/submit',client,'POST',{version:0,ids:[items[0].id]})).status,409);
+  assert.equal((await req(f,CLIENT,proof+'/submit',client,'POST',{version:data.proof.version,ids:[items[0].id]})).status,200);
+  assert.equal(sent.length,2);assert.equal(sent[1].to[0],OWNER);assert.equal((await(await req(f,CLIENT,proof,client)).json()).proof.state,'submitted');
+  assert.equal((await req(f,CLIENT,proof+'/submit',client,'POST',{version:data.proof.version,ids:[items[1].id]})).status,409);
+  assert.equal(patches.at(-1)['Proofing status'].rich_text[0].text.content,'Selections submitted');assert.match(patches.at(-1)['Proof selections'].rich_text[0].text.content,/proof-01.jpg/);
+  assert.equal((await req(f,CLIENT,path+'/download/original/1',client)).status,403);
+  assert.equal((await req(f,ADMIN,path+'/archive',owner,'POST',{})).status,200);assert.equal((await req(f,CLIENT,proof+'/'+items[0].id,client)).status,404);
+  assert.equal((await req(f,ADMIN,path+'/delete',owner,'POST',{confirm:'DELETE',backup_confirmed:true})).status,200);assert.equal(f.db.prepare('SELECT count(*) n FROM proof_photos WHERE gallery_id=?').get(id).n,0);assert.equal([...f.bucket.keys()].filter(k=>k.startsWith('g/'+id+'/')).length,0);
+ }finally{globalThis.fetch=previous;f.db.close()}
 });

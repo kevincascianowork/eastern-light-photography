@@ -214,6 +214,19 @@ dialog img{display:block;object-fit:contain;max-width:91vw;max-height:82vh;margi
 }
 @media(max-width:420px){.header-label{display:none}.photos,.workspace .photos{columns:1}.photo img{max-height:580px}.filter-controls{display:grid;grid-template-columns:1fr}.gallery-card{min-height:150px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+.prep-layout{display:grid;grid-template-columns:minmax(240px,0.8fr) minmax(0,1.5fr);gap:clamp(24px,5vw,72px);align-items:start}
+.prep-guide,.prep-questionnaire,.proof-panel{border-top:1px solid var(--line,#677063);padding-top:24px}
+.prep-list{padding-left:1.3rem;line-height:1.6;display:grid;gap:16px}
+.prep-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:24px 0}
+.prep-field{min-width:0;display:flex;flex-direction:column;gap:8px}
+.prep-field textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line,#777);padding:12px;min-height:100px;resize:vertical;width:100%;box-sizing:border-box}
+.prep-response{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+.proof-panel{margin:32px 0 44px}
+.proof-controls{align-items:end;margin:20px 0}
+.proof-controls input{max-width:150px}
+.proof-selected{outline:2px solid #b5bc9d;outline-offset:2px}
+@media(max-width:760px){.prep-layout,.prep-fields{grid-template-columns:1fr}.proof-controls{align-items:stretch}}
 `;
 export const script=String.raw`
 'use strict';
@@ -266,20 +279,48 @@ async function pinSetup(){
  const form=el('form',{onsubmit:async e=>{e.preventDefault();if(pin.value!==confirmPin.value){status.textContent='PINs must match.';status.classList.add('error');return}submit.disabled=true;try{await api('/admin-pin/setup','POST',{pin:pin.value,confirm_pin:confirmPin.value});pin.value=confirmPin.value='';pinAvailable=true;authPage(el('section',{class:'login'},el('h2',{},'PIN saved.'),el('p',{},'This browser is trusted for 30 days. You can now use your studio email and permanent PIN to sign in.'),el('p',{class:'muted'},'Changing the PIN invalidates previously trusted browsers. Use an email code any time to regain access.')),back)}catch(err){pin.value=confirmPin.value='';status.textContent=err.message;status.classList.add('error');submit.disabled=false}}},el('label',{for:'new-pin'},'Eight-digit PIN'),pin,el('label',{for:'confirm-pin'},'Confirm PIN'),confirmPin,submit,status);
  authPage(el('section',{class:'login'},el('h2',{},info.pin_configured?'Change your PIN.':'Set your PIN.'),el('p',{class:'muted'},'Use an eight-digit PIN that you have not shared. Saving a PIN trusts this browser for 30 days and invalidates any previous PIN devices.'),form),back)
 }
-async function home(){logout.classList.remove('hidden');try{if(role==='admin')await adminHome();else{const id=new URL(location.href).searchParams.get('gallery');if(id)await clientGallery(id);else await clientHome()}}catch(e){clear(hero('PRIVATE ACCESS','Portal unavailable.'),frame(notice(e.message,true),button('Try again',home,'secondary')))}}
+async function home(){logout.classList.remove('hidden');try{if(role==='admin')await adminHome();else{const params=new URL(location.href).searchParams,id=params.get('gallery'),prep=params.get('prepare');if(prep)await clientPreparation(prep);else if(id)await clientGallery(id);else await clientHome()}}catch(e){clear(hero('PRIVATE ACCESS','Portal unavailable.'),frame(notice(e.message,true),button('Try again',home,'secondary')))}}
 logout.onclick=async()=>{try{await api('/sign-out','POST',{});history.replaceState(null,'','/');if(role==='admin'){adminFilter='active';adminQuery=''}if(role==='admin')pinAvailable=(await api('/session')).pin_available;login()}catch(e){alert(e.message)}};
 function setGallery(id){history.replaceState(null,'','/?gallery='+encodeURIComponent(id))}
 function safeNavigate(fn){return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>alert(e.message))}
 async function clientHome(){
  history.replaceState(null,'','/');
  const {galleries}=await api('/galleries');
+ let projects=[],prepError=false;try{({projects}=await api('/preparation'))}catch{prepError=true}
+ const prepCards=projects.map(p=>el('button',{type:'button',class:'gallery-card',onclick:safeNavigate(()=>clientPreparation(p.id))},el('div',{},pill(p.submitted?'Submitted':'Preparation ready'),el('h3',{},p.title),el('p',{class:'muted'},day(p.date))),el('span',{class:'card-action'},'Prepare for session',el('span',{'aria-hidden':'true'},'→'))));
  const cards=galleries.map(g=>el('button',{type:'button',class:'gallery-card',onclick:safeNavigate(()=>clientGallery(g.id))},
-  el('div',{},pill(g.available?'Available':state(g)),el('h3',{},g.title),el('p',{class:'muted'},g.available?'Available until '+day(g.expires_at):'Project details and delivery status')),
+  el('div',{},pill(g.proof_state==='open'?'Proofing open':g.proof_state==='submitted'?'Selections submitted':g.available?'Available':state(g)),el('h3',{},g.title),el('p',{class:'muted'},g.available?'Available until '+day(g.expires_at):'Project details and delivery status')),
   el('span',{class:'card-action'},'Open project',el('span',{'aria-hidden':'true'},'→'))));
  clear(hero('CLIENT / PRIVATE GALLERIES','Your projects.','Everything for your session, in one private place.'),
-  frame(el('div',{class:'toolbar'},el('h2',{},'Your galleries'),el('p',{class:'muted'},galleries.length+' '+(galleries.length===1?'project':'projects'))),
+  frame(prepCards.length?el('section',{class:'section'},el('div',{class:'toolbar'},el('h2',{},'Upcoming sessions')),el('div',{class:'gallery-grid'},prepCards)):prepError?notice('Session preparation is temporarily unavailable.'):null,el('div',{class:'toolbar'},el('h2',{},'Your galleries'),el('p',{class:'muted'},galleries.length+' '+(galleries.length===1?'project':'projects'))),
    cards.length?el('div',{class:'gallery-grid'},cards):empty('No galleries yet.','Your photographs and project information will appear here once your gallery has been created.')))
 }
+async function clientPreparation(id){
+ history.replaceState(null,'','/?prepare='+encodeURIComponent(id));
+ const {project:p,response}=await api('/preparation/'+id),g=p.guide,status=notice();
+ const heading=hero('CLIENT / SESSION PREPARATION',g.title+' preparation',p.title+' · '+day(p.date),[button('All projects',safeNavigate(clientHome),'secondary')]);
+ const guide=el('section',{class:'prep-guide'},el('p',{class:'kicker'},'01 / PREPARE'),el('h2',{},'Before your session'),el('ol',{class:'prep-list'},g.guide.map(t=>el('li',{},t))));
+ const inputs={};
+ const fields=g.fields.map(f=>{const input=el('textarea',{id:'prep-'+f.id,name:f.id,rows:3,maxlength:1000,required:f.required?'':null,placeholder:f.hint});inputs[f.id]=input;return el('div',{class:'prep-field'},el('label',{for:'prep-'+f.id},f.label+(f.required?' *':'')),input)});
+ const submit=el('button',{type:'submit'},p.submitted?'Replace questionnaire':'Submit questionnaire');
+ const form=el('form',{class:'prep-form',onsubmit:async e=>{
+  e.preventDefault();if(p.submitted&&!confirm('Replace your previous questionnaire with these new answers?'))return;
+  submit.disabled=true;status.textContent='Saving your answers…';status.classList.remove('error');
+  try{await api('/preparation/'+id,'POST',{answers:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value]))});await clientPreparation(id)}catch(e){status.textContent=e.message;status.classList.add('error');submit.disabled=false}
+ }},el('div',{class:'prep-fields'},fields),el('p',{class:'muted'},'Your answers are used for planning only. Final location, price, licensing and other terms are agreed separately. * Required.'),submit,status);
+ const questionnaire=el('section',{class:'prep-questionnaire'},el('p',{class:'kicker'},'02 / QUESTIONNAIRE'),el('h2',{},'Tell us about your session.'),p.submitted?el('div',{},pill('Submitted'),el('p',{class:'muted'},'Received '+day(p.submitted)+'.'),el('details',{class:'disclosure'},el('summary',{},'View your submitted answers'),el('pre',{class:'prep-response'},response)),el('details',{class:'disclosure'},el('summary',{},'Replace answers'),form)):form);
+ clear(heading,frame(el('div',{class:'prep-layout'},guide,questionnaire),el('p',{class:'muted'},'Questions? ',link('Email the studio','mailto:inquiry@longislandphotoco.com','text-button'))))
+}
+async function clientProofGallery(id,head,details){
+ const {proof,photos}=await api('/galleries/'+id+'/proof'),root='/api/galleries/'+id+'/proof',chosen=new Set(proof.selected),status=notice(),count=el('p',{class:'count','aria-live':'polite'}),list=el('div',{class:'photos'}),locked=proof.state==='submitted';
+ const submit=button('Submit selections',async()=>{if(!confirm('Submit these '+chosen.size+' selections for editing? You cannot change them unless the studio reopens proofing.'))return;submit.disabled=true;try{await api('/galleries/'+id+'/proof/submit','POST',{ids:[...chosen],version:proof.version});await clientGallery(id)}catch(e){status.textContent=e.message;status.classList.add('error');submit.disabled=false}});
+ const controls=[];
+ function refresh(){count.textContent=chosen.size+' of '+proof.limit+' selections'+(locked?' submitted':'');submit.disabled=locked||!chosen.size;for(const {b,p} of controls){const sel=chosen.has(p.id);b.disabled=locked||(!sel&&chosen.size>=proof.limit);b.textContent=sel?'Selected':'Select';b.setAttribute('aria-pressed',String(sel));b.closest('.photo').classList.toggle('proof-selected',sel)}}
+ for(const p of photos){const b=button('Select',()=>{if(chosen.has(p.id))chosen.delete(p.id);else if(chosen.size<proof.limit)chosen.add(p.id);refresh()},'secondary');controls.push({b,p});list.append(el('article',{class:'photo'},photoPreview(root+'/'+p.id,p.filename),el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),b)))}
+ refresh();
+ clear(head,frame(el('section',{class:'delivery-band'},el('div',{},pill(locked?'Selections submitted':'Proofing open'),el('h2',{},locked?'Thank you for your selections.':'Choose your favorites.'),el('p',{class:'muted'},locked?'The studio will review your selection and prepare your final edits.':'Choose up to '+proof.limit+' photographs for editing. These watermarked previews are not final downloads.')),el('div',{},count,locked?null:submit)),status,clientDetails(details,false),list))
+}
+
 function showPhoto(url,name){
  const d=el('dialog',{'aria-label':'Photograph preview'},el('div',{class:'lightbox-toolbar'},el('span',{},name),button('Close',()=>d.close(),'quiet')),el('img',{src:url,alt:name}));
  d.addEventListener('close',()=>d.remove());d.addEventListener('click',e=>{if(e.target===d)d.close()});document.body.append(d);d.showModal()
@@ -310,6 +351,7 @@ async function clientGallery(id){
  setGallery(id);current=id;
  const {gallery:g,details,photos}=await api('/galleries/'+id);
  const head=hero(g.test?'TEST / PRIVATE GALLERY':'CLIENT / PRIVATE GALLERY',g.title,'Welcome, '+g.client_name+'.',[button('All projects',safeNavigate(clientHome),'secondary')]);
+ if(['open','submitted'].includes(g.proof_state)&&!g.available){await clientProofGallery(id,head,details);return}
  if(!g.available){
   const expired=g.expires_at&&g.expires_at<=Date.now();
   clear(head,frame(el('section',{class:'delivery-band'},el('div',{},pill(state(g)),el('h2',{},expired?'Gallery access has expired.':'Your gallery is not available yet.'),
@@ -394,6 +436,36 @@ async function adminHome(){
 const CRC_TABLE=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0});
 async function crc(blob){const reader=blob.stream().getReader();let c=0xffffffff;for(;;){const {done,value}=await reader.read();if(done)break;for(const v of value)c=CRC_TABLE[(c^v)&255]^(c>>>8)}return(c^0xffffffff)>>>0}
 async function resize(file){const bitmap=await createImageBitmap(file);try{const scale=Math.min(1,2048/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Unable to create web-size image')),'image/jpeg',0.86))}finally{bitmap.close()}}
+async function proofResize(file){
+ const bitmap=await createImageBitmap(file);try{
+  const scale=Math.min(1,1200/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+  const fs=Math.max(13,Math.round(Math.max(canvas.width,canvas.height)/33));ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(-Math.PI/6);ctx.font='600 '+fs+'px Arial';ctx.textAlign='center';ctx.textBaseline='middle';const label='LONG ISLAND PHOTO CO. / PROOF',w=ctx.measureText(label).width,span=Math.hypot(canvas.width,canvas.height);
+  for(let y=-span;y<span;y+=fs*4)for(let x=-span;x<span;x+=w+fs*3){ctx.lineWidth=2;ctx.strokeStyle='rgba(0,0,0,.55)';ctx.strokeText(label,x,y);ctx.fillStyle='rgba(255,255,255,.66)';ctx.fillText(label,x,y)}
+  return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Unable to create proof')),'image/jpeg',0.78))
+ }finally{bitmap.close()}
+}
+async function adminProofPanel(id,g,canEdit){
+ if(g.test||g.archived_at||g.deleting_at||g.state==='revoked')return null;
+ const {proof,photos}=await api('/galleries/'+id+'/proof'),root='/galleries/'+id+'/proof',status=notice(),input=el('input',{type:'file',accept:'image/jpeg,.jpeg,.jpg',multiple:'',id:'proof-upload'}),limit=el('input',{type:'number',id:'proof-limit',min:1,max:Math.max(1,photos.length),value:proof.limit||Math.min(10,Math.max(1,photos.length)),step:1}),chosen=new Set(proof.selected);
+ const state=proof.state==='off'?'Not opened':proof.state==='open'?'Awaiting selections':'Selections submitted';
+ const upload=button('Upload watermarked proofs',async()=>{
+  const files=Array.from(input.files);if(!files.length)return;upload.disabled=true;status.classList.remove('error');
+  try{let i=0;for(const f of files){status.textContent='Preparing proof '+(++i)+' of '+files.length;const b=await proofResize(f),data=new FormData();data.append('proof',b,f.name);await api(root+'/upload','POST',data)}await adminGallery(id)}catch(e){status.textContent=e.message;status.classList.add('error');upload.disabled=false}
+ });
+ const open=button(proof.state==='submitted'?'Reopen selections':'Open proofing & email client',async()=>{
+  const n=Number(limit.value);if(!Number.isInteger(n)||n<1||n>photos.length){status.textContent='Enter a valid selection limit.';return}
+  if(!confirm((proof.state==='submitted'?'Reopen selections and replace the existing selection? ':'')+'Send a private proofing invitation to '+g.client_email+'? Only watermarked previews will be visible.'))return;
+  open.disabled=true;try{await api(root+'/open','POST',{limit:n});await adminGallery(id)}catch(e){status.textContent=e.message;status.classList.add('error');open.disabled=false}
+ });
+ const list=el('div',{class:'photos'},photos.map(p=>el('article',{class:'photo'+(chosen.has(p.id)?' proof-selected':'')},photoPreview('/api'+root+'/'+p.id,p.filename),el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),chosen.has(p.id)?pill('Selected'):null,canEdit&&proof.state==='off'?button('Remove',async()=>{if(!confirm('Remove this proof?'))return;try{await api(root+'/'+p.id+'/remove','POST',{});await adminGallery(id)}catch(e){alert(e.message)}},'danger'):null))));
+ const selected=photos.filter(p=>chosen.has(p.id)).map(p=>p.filename);
+ return el('section',{class:'proof-panel'},el('div',{class:'toolbar'},el('div',{},el('p',{class:'kicker'},'OPTIONAL / PROOFING'),el('h2',{},'Client selections')),pill(state)),el('p',{class:'muted'},'Keep previews separate from final edited photographs. Proof uploads are reduced and watermarked in your browser; originals are not uploaded here.'),proof.state==='open'?notice(proof.notified?'Invitation sent. Waiting for selections.':'Invitation pending. The scheduler will retry.'):null,
+  proof.state==='submitted'?el('div',{class:'disclosure-body'},el('h3',{},selected.length+' selected'),el('pre',{class:'prep-response'},selected.join('\n')),button('Copy selected filenames',async()=>{try{await navigator.clipboard.writeText(selected.join('\n'));status.textContent='Copied.'}catch{status.textContent='Select and copy the list above.'}},'secondary'),el('p',{class:'muted'},proof.synced?'Selections synced to Notion.':'Notion sync pending. Delivery cannot start until selections sync.')):null,
+  canEdit&&proof.state==='off'?el('div',{class:'upload-box'},el('label',{for:'proof-upload'},'Add JPEGs for review (up to 200)'),input,upload):null,
+  canEdit&&photos.length&&proof.state!=='open'?el('div',{class:'actions proof-controls'},el('div',{},el('label',{for:'proof-limit'},'Maximum client selections'),limit),open):null,status,
+  photos.length?el('details',{class:'disclosure',open:proof.state==='off'?'':null},el('summary',{},photos.length+' watermarked previews'),el('div',{class:'disclosure-body'},list)):empty('No proofs uploaded.','Skip this optional stage if the client does not need to select images.'));
+}
+
 async function adminGallery(id,manageOpen=false){
  setGallery(id);
  const {gallery:g,photos,link:clientLink}=await api('/galleries/'+id),status=notice(),uploadStatus=notice(),manageStatus=notice();
@@ -450,7 +522,8 @@ async function adminGallery(id,manageOpen=false){
  const images=el('section',{},el('div',{class:'toolbar'},el('h2',{},'Photographs'),el('p',{class:'muted'},photos.length+' images')),
   canEdit?el('div',{class:'upload-box'},el('label',{for:'upload'},'Add final edited JPEGs'),el('p',{class:'muted'},'Up to 50 MB per file, 500 photos or 2 GB per gallery. Web-size copies are generated automatically.'),upload,el('div',{class:'actions'},up),progress,uploadStatus):null,
   g.deleting_at?empty('Gallery access locked.','Retry permanent deletion to finish the storage cleanup.'):photos.length?photoList:empty('No photographs yet.',canEdit?'Select final edited JPEGs above to begin.':'This gallery does not contain any images.'));
- clear(head,frame(summary,el('div',{class:'workspace'},images,el('aside',{class:'side-panel'},delivery,lifecycle))))
+ let proofPanel=null;try{proofPanel=await adminProofPanel(id,g,canEdit)}catch(e){proofPanel=notice('Proofing unavailable: '+e.message,true)}
+ clear(head,frame(summary,proofPanel,el('div',{class:'workspace'},images,el('aside',{class:'side-panel'},delivery,lifecycle))))
 }
 
 (async()=>{try{const s=await api('/session');if(role==='admin')pinAvailable=!!s.pin_available;if(s.signed_in)await home();else login()}catch(e){authPage(el('section',{class:'login'},el('h2',{},'Portal setup.'),notice(e.message,true),button('Try again',()=>location.reload(),'secondary')))}})();
