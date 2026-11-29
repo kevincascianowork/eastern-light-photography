@@ -1,2 +1,2 @@
 import {mkdir,copyFile} from 'node:fs/promises';await mkdir('dist',{recursive:true});for(const f of ['index.html','styles.css','script.js','booking.js','analytics.js','favicon.svg','robots.txt','sitemap.xml','portrait.webp','social-preview.png'])await copyFile(f,'dist/'+f);
-for (const page of ["portraits","commercial","events","architecture","booking"]){await mkdir('dist/'+page,{recursive:true});await copyFile(page+'/index.html','dist/'+page+'/index.html');}
+for (const page of ["portraits","commercial","events","architecture","booking","booking/confirmation","suffolk-county","nassau-county"]){await mkdir('dist/'+page,{recursive:true});await copyFile(page+'/index.html','dist/'+page+'/index.html');}
