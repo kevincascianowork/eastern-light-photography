@@ -95,3 +95,21 @@ test('admin project dropdown renders real selectable options from Notion results
  const select=main.find(n=>n.attrs.id==='project');
  assert.deepEqual(select.children.map(n=>[n.tag,n.attrs.value,n.children[0]?.textContent]),[['option','','Select a confirmed Notion project'],['option','project-one','Portraits — Client One'],['option','project-two','Event — Client Two']]);
 });
+test('real project ready sync writes only gallery fields, leaves release blocked and never sends payment or email',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),previous=globalThis.fetch;
+ const project=crypto.randomUUID(),row={id:project,parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:{Project:{title:[{plain_text:'Synthetic booking'}]},'Client name':{rich_text:[{plain_text:'QA Client'}]},'Client email':{email:ADDR},'Booking status':{select:{name:'Confirmed'}},'Payment status':{select:{name:'Not requested'}},'Contract status':{select:{name:'Not sent'}},'Gallery ready':{checkbox:false},Gallery:{url:null}}};
+ let patches=[];f.env.NOTION_TOKEN='mock-token';
+ globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.notion.com/v1/pages/'+project);if(opts.method==='PATCH'){const patch=JSON.parse(opts.body);patches.push(patch);Object.assign(row.properties,patch.properties)}return new Response(JSON.stringify(row),{status:200})};
+ try{
+  const create=await req(f,ADMIN,'/api/galleries',owner,'POST',{project_id:project});assert.equal(create.status,201);const {id}=await create.json();
+  const draft=f.db.prepare('SELECT * FROM galleries WHERE id=?').get(id);assert.equal(draft.project_id,project);assert.equal(draft.test,0);
+  const file=new File([new Uint8Array([255,216,255,217])],'synthetic.jpg',{type:'image/jpeg'}),form=new FormData();form.set('original',file);form.set('web',file);form.set('original_crc','0');form.set('web_crc','0');
+  const uploaded=await worker.fetch(new Request(ADMIN+'/api/galleries/'+id+'/upload',{method:'POST',headers:{Cookie:owner,Origin:ADMIN,'Content-Length':'500'},body:form}),f.env);assert.equal(uploaded.status,201);const photo=(await uploaded.json()).id;
+  const ready=await req(f,ADMIN,'/api/galleries/'+id+'/ready',owner,'POST',{});assert.equal(ready.status,200);
+  assert.deepEqual(patches,[{properties:{'Gallery ready':{checkbox:true},Gallery:{url:CLIENT+'/?gallery='+id}}}]);
+  const g=f.db.prepare('SELECT * FROM galleries WHERE id=?').get(id);assert.equal(g.state,'ready');assert.equal(g.notified_at,null);assert.equal(g.verified_at,null);assert.ok(g.synced_at);
+  assert.equal((await req(f,CLIENT,'/api/galleries/'+id+'/photos/'+photo+'/web',client)).status,403);
+  await req(f,ADMIN,'/api/galleries/'+id+'/recheck',owner,'POST',{});assert.equal(patches.length,1);
+  await req(f,ADMIN,'/api/galleries/'+id+'/revoke',owner,'POST',{});assert.equal(f.db.prepare('SELECT state FROM galleries WHERE id=?').get(id).state,'revoked');
+ }finally{globalThis.fetch=previous;f.db.close()}
+});
