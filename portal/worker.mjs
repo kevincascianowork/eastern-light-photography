@@ -74,10 +74,17 @@ async function session(req,env,role){
  if(role==='admin'&&s?.email!==email(env.PORTAL_ADMIN_EMAIL))return null;
  return s;
 }
-async function notion(env,path,method='GET',body){
+async function notion(env,path,method='GET',body,adminDiagnostic=false){
  if(!env.NOTION_TOKEN)fail(503,'Notion connection required.');
- const r=await fetch('https://api.notion.com/v1/'+path,{method,headers:{Authorization:'Bearer '+env.NOTION_TOKEN,'Notion-Version':'2025-09-03','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(10000)});
- if(!r.ok)throw Error('Notion unavailable');return r.json();
+ let r;
+ try{r=await fetch('https://api.notion.com/v1/'+path,{method,headers:{Authorization:'Bearer '+env.NOTION_TOKEN.trim(),'Notion-Version':'2025-09-03','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(10000)});}
+ catch{if(adminDiagnostic)fail(502,'Notion connection timed out or failed. Please retry.');throw Error('Notion unavailable');}
+ if(!r.ok){
+  console.warn('Notion API request failed: HTTP '+r.status);
+  if(adminDiagnostic){const messages={400:'Notion rejected the project query (HTTP 400). Check the database schema.',401:'Notion rejected the token (HTTP 401). Check the NOTION_TOKEN secret.',403:'Notion denied access (HTTP 403). Enable read content for the integration.',404:'Notion cannot access Shoots & Projects (HTTP 404). Add the integration to the original database Connections.',429:'Notion rate limit reached (HTTP 429). Retry shortly.'};fail(502,messages[r.status]||'Notion API unavailable (HTTP '+r.status+'). Retry shortly.');}
+  throw Error('Notion unavailable');
+ }
+ return r.json();
 }
 export function projectInfo(row){
  const p=row.properties||{},name=rt(p['Client name']),addr=email(p['Client email']?.email);
@@ -214,7 +221,7 @@ async function adminRoute(req,env,s,path){
   return json({galleries:gs.map(g=>({...view(g),client_email:g.client_email,project_id:g.project_id,photo_count:g.photo_count,note:g.note,notified_at:g.notified_at}))});
  }
  if(path==='/api/projects'&&req.method==='GET'){
-  const result=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{or:[{property:'Booking status',select:{equals:'Confirmed'}},{property:'Booking status',select:{equals:'Rescheduled'}}]},page_size:50,sorts:[{timestamp:'last_edited_time',direction:'descending'}]});
+  const result=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{or:[{property:'Booking status',select:{equals:'Confirmed'}},{property:'Booking status',select:{equals:'Rescheduled'}}]},page_size:50,sorts:[{timestamp:'last_edited_time',direction:'descending'}]},true);
   return json({projects:result.results.map(projectInfo).filter(Boolean).map(({properties,...p})=>p)});
  }
  if(path==='/api/galleries'&&req.method==='POST'){
