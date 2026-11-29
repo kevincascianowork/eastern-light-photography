@@ -81,7 +81,27 @@ async function readJson(req){if(!req.headers.get('Content-Type')?.startsWith('ap
 async function hmac(env,value){const k=await crypto.subtle.importKey('raw',enc.encode(env.PORTAL_AUTH_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);return hex(await crypto.subtle.sign('HMAC',k,enc.encode(value)))}
 const eq=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let n=0;for(let i=0;i<a.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0};
 async function rate(env,key){return (await env.AUTH_LIMIT.limit({key})).success}
+// Reusable client credentials are domain-separated from OTPs and admin PINs.
+async function clientAccessCode(env,addr){
+ const code=(await hmac(env,'client-access:v1|'+email(addr))).slice(0,16).toUpperCase();
+ return code.match(/.{4}/g).join('-');
+}
+async function clientAccessSignIn(req,env){
+ const data=await readJson(req),addr=email(data.email),code=String(data.code||'').trim().toUpperCase().replace(/[ -]/g,'');
+ if(!validEmail(addr)||! /^[A-F0-9]{16}$/.test(code))fail(400,'Enter your booking email and access code.');
+ if(!await rate(env,'client-access:ip:'+(req.headers.get('CF-Connecting-IP')||'unknown')))fail(429,'Please wait and try again.');
+ const key=await sha('client-access:v1|'+addr),window=Math.floor(Date.now()/HOUR);
+ const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<10',key,window);
+ if(gate.meta.changes!==1)fail(429,'Too many attempts. Try again after the next hour.');
+ const expected=(await clientAccessCode(env,addr)).replace(/-/g,'');
+ if(!eq(code,expected)||!await clientSignInEligible(env,addr))fail(400,'Incorrect access code or unavailable account.');
+ await run(env,'DELETE FROM auth_limits WHERE key=? AND window=?',key,window);
+ return issueSession(env,addr,'client');
+}
 async function mail(env,to,subject,heading,body,action=null,idem=null,otp=false){
+ if(action&&new URL(action).hostname===CLIENT){
+  body+='\n\nYour reusable client access code: '+await clientAccessCode(env,to)+'\nSign in with your booking email and this code. Keep it private and reuse it whenever you return.';
+ }
  const b=escaped(body).replace(/\n/g,'<br>'),link=action?'<p style="margin:28px 0"><a style="padding:14px 22px;background:#22241f;color:#f1efe5;text-decoration:none;display:inline-block" href="'+escaped(action)+'">'+(action.startsWith('https://'+ADMIN+'/')?'Open studio portal':'Open your client portal')+'</a></p>':'';
  const html='<!doctype html><html><body style="margin:0;background:#e3e1d4;color:#22241f;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" style="max-width:620px;background:#f1efe5"><tr><td align="center" style="background:#22241f;color:#f1efe5;padding:32px"><p style="font-size:11px;letter-spacing:2px">EST. 2026 · LONG ISLAND, NY</p><h1 style="font:normal 30px Georgia">LONG ISLAND PHOTO CO.</h1></td></tr><tr><td style="padding:32px"><h2 style="font:normal 30px Georgia">'+escaped(heading)+'</h2><p style="line-height:1.7">'+b+'</p>'+link+'<p>Kevin Catizone-Casciano<br>Long Island Photo Co.</p></td></tr><tr><td align="center" style="padding:24px;background:#22241f;color:#f1efe5">inquiry@longislandphotoco.com</td></tr></table></td></tr></table></body></html>';
  const payload=JSON.stringify({from:'Long Island Photo Co. <'+FROM+'>',to:[to],reply_to:FROM,subject,html,text:heading+'\n\n'+body+(action?'\n\n'+action:'')+'\n\nKevin Catizone-Casciano\nLong Island Photo Co.'});
@@ -119,7 +139,7 @@ async function startAuth(req,env,role){
  await run(env,'INSERT INTO challenges(id,email,role,digest,expires_at) VALUES(?,?,?,?,?)',id,addr,role,digest,now+10*60000);
  const start=Date.now();
  try{
-  const providerId=await mail(env,addr,'Your secure sign-in code | Long Island Photo Co.','Your sign-in code: '+code,'Enter this six-digit code in the '+(role==='admin'?'administrator':'client')+' portal. It expires in 10 minutes. If you did not request this code, ignore this email.',null,'portal-auth-'+id,true);
+  const providerId=await mail(env,addr,'Your secure sign-in code | Long Island Photo Co.','Your sign-in code: '+code,'Enter this six-digit code in the '+(role==='admin'?'administrator':'client')+' portal. It expires in 10 minutes. If you did not request this code, ignore this email.'+(role==='client'?'\n\nYour reusable client access code: '+await clientAccessCode(env,addr)+'\nKeep it private and use it with your booking email for future sign-ins.':''),null,'portal-auth-'+id,true);
   console.info('Portal email code accepted',{role,providerId,elapsedMs:Date.now()-start});
  }catch(e){
   await run(env,'DELETE FROM challenges WHERE id=?',id);
@@ -727,12 +747,13 @@ export default {async fetch(req,env){
   if(!path.startsWith('/api/'))return response('Not found',404);
   if(!configured(env))fail(503,'Portal setup is not complete.');
   if(req.method!=='GET'&&req.headers.get('Origin')!==url.origin)fail(403,'Invalid request origin.');
+  if(path==='/api/client-access/login'&&req.method==='POST'&&role==='client')return await clientAccessSignIn(req,env);
   if(path==='/api/sign-in'&&req.method==='POST')return await startAuth(req,env,role);
   if(path==='/api/verify'&&req.method==='POST')return await finishAuth(req,env,role);
   if(path==='/api/admin-pin/login'&&req.method==='POST'&&role==='admin')return await pinSignIn(req,env);
   const s=await session(req,env,role);
   if(path==='/api/session'&&req.method==='GET'){
-   if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1',discounts:'v1'});
+   if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1',discounts:'v1',client_access:'v1'});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
    return json({signed_in:!!s,role,gallery_management:'v5',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }

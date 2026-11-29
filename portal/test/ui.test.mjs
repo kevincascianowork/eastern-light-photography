@@ -40,6 +40,7 @@ function fixture(role){
   const method=opts.method||'GET',data=opts.body?JSON.parse(opts.body):undefined;requests.push({path,method,data});
   if(path==='/api/session')return Response.json({signed_in:true,pin_available:true,pin_setup_allowed:true});
   if(path==='/api/sign-in')return Response.json({challenge:'mock-challenge'});
+  if(path==='/api/client-access/login')return Response.json({ok:true});
   if(path==='/api/galleries')return Response.json({galleries:list,storage:{bytes:2400000,photos:4,archived:1}});
   if(path==='/api/projects')return Response.json({projects:[{id:'one',title:'Confirmed shoot',client_name:'Client One'}]});
   if(path.startsWith('/api/galleries/')&&method==='POST'){
@@ -62,6 +63,7 @@ test('editorial portal shell and both login roles use the branded layout and ema
  for(const role of ['admin','client']){
   const f=fixture(role);f.views.login();assert.ok(f.main.find(n=>n.className==='auth-layout'));
   assert.ok(f.main.find(n=>n.tag==='h1'&&n.textContent===(role==='admin'?'Your studio, in one place.':'Your photographs.')));
+  if(role==='client'){assert.ok(f.main.find(n=>n.attrs.id==='access-code'));buttonNamed(f.main,'Need an access code?').events.click();}
   f.main.find(n=>n.attrs.id==='email').value='sample@example.com';
   await f.main.find(n=>n.tag==='form').events.submit({preventDefault(){}});
   assert.ok(f.main.find(n=>n.tag==='h2'&&n.textContent==='Check your email.'));
