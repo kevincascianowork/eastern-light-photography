@@ -10,3 +10,11 @@ document.querySelector('[data-session="'+slug+'"]').setAttribute("aria-current",
 Cal("init","booking",{origin:"https://app.cal.com"});
 Cal.ns.booking("inline",{elementOrSelector:"#cal-inline",calLink:"longislandphotoco/"+slug,config:{layout:"month_view",theme:"light",useSlotsViewOnSmallScreen:"true"}});
 Cal.ns.booking("ui",{theme:"light",layout:"month_view",hideEventTypeDetails:true,cssVarsPerTheme:{light:{"cal-brand":"#20231f"}}});
+
+const compForm=document.getElementById('complimentary-form'),compStatus=document.getElementById('complimentary-status');
+if(slug==='consultation')document.getElementById('complimentary-offer').hidden=true;
+compForm.addEventListener('submit',async e=>{
+ e.preventDefault();const btn=compForm.querySelector('button');btn.disabled=true;compStatus.textContent='Checking code…';
+ try{const form=new FormData(compForm);const response=await fetch('/api/complimentary-code',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:form.get('code'),email:form.get('email'),session:slug})});const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.message||'Unable to apply this code. Contact the studio.');const url=new URL(result.url);if(url.origin!=='https://cal.com')throw new Error('Invalid booking URL.');compStatus.textContent='100% discount applied — $0 deposit, $0 balance. Opening your complimentary booking request…';location.assign(url.href);}
+ catch(err){compStatus.textContent=err.message||'Unable to check the code.';btn.disabled=false;}
+});

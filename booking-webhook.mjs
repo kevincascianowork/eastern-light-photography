@@ -1,3 +1,4 @@
+import {complimentaryEvent,verifyComplimentary,isComplimentary} from './complimentary.mjs';
 import {discountTerms} from './discount-terms.mjs';
 import {agreementPDF,AGREEMENT_VERSION} from './agreement.mjs';
 const DS='426985ec-6c41-81a6-906a-000b5934bc6c';
@@ -46,7 +47,24 @@ export async function bookingWebhook(request,env){
  if(paid&&p.status!=='ACCEPTED')return json({ok:true,ignored:true});
  if(!paid&&prev&&new Date(prev)>=stamp)return json({ok:true,ignored:true});
  const canceled=kind==='BOOKING_CANCELLED',a=p.attendees?.[0]||{},slug=String(p.type||p.eventType?.slug||'');
- const key=types[slug]?slug:Object.keys(types).find(k=>types[k][0].toLowerCase()===slug.toLowerCase());
+ let key=types[slug]?slug:Object.keys(types).find(k=>types[k][0].toLowerCase()===slug.toLowerCase());
+ const comp=complimentaryEvent(p)||Boolean(current&&isComplimentary(current.properties));
+ let claim=null;
+ if(comp){
+  if(paid)return json({ok:true,ignored:true});
+  if(current&&!isComplimentary(current.properties))return json({ok:false,code:'BOOKING_IDENTITY_MISMATCH'},409);
+  if(!canceled&&p.status!=='ACCEPTED')return json({ok:true,ignored:true});
+  if(!canceled&&!current){
+   claim=await verifyComplimentary(p,env);
+   if(!claim){console.warn('Complimentary booking requires valid authorization');return json({ok:false,code:'COMPLIMENTARY_AUTHORIZATION_REQUIRED'},400);}
+   key=claim.service;
+  }else if(current&&!canceled){
+   key=Object.keys(types).find(k=>types[k][0]===getText(current.properties['Session type']));
+   const original=current.properties['Shoot date']?.date;
+   if(!key||String(a.email||'').toLowerCase()!==String(current.properties['Client email']?.email||'').toLowerCase()||Date.parse(p.endTime)-Date.parse(p.startTime)!==Date.parse(original?.end)-Date.parse(original?.start))return json({ok:false,code:'BOOKING_IDENTITY_MISMATCH'},409);
+  }
+  if(canceled&&!current)return json({ok:true,ignored:true});
+ }
  if(key==='internal-payment-test-8f29'||(key==='internal-contract-test'&&(env.SIGNWELL_MODE!=='test'||a.email!==env.SIGNWELL_TEST_EMAIL)))return json({ok:true,ignored:true});
  const [label,category]=types[key]||[String(p.title||'Photography session').slice(0,150),'Other'];
  const props={'Booking UID':rt(uid),'Booking status':sel(canceled?'Canceled':kind==='BOOKING_RESCHEDULED'?'Rescheduled':'Confirmed'),'Booking updated':date(stamp.toISOString())};
@@ -71,6 +89,10 @@ export async function bookingWebhook(request,env){
  Object.assign(props,{'Shoot date':{date:{start:start.toISOString(),end:end.toISOString()}},'Client email':{email:a.email},'Client name':rt(a.name||'Client'),'Session type':rt(label),Service:sel(category)});
  if(!current||current.properties?.['Shoot date']?.date?.start!==start.toISOString())Object.assign(props,{'24h reminder sent':{date:null},'2h reminder sent':{date:null}});
  if(!current){props.Project={title:rt(label+' — '+(a.name||'Client')).rich_text};props.Stage=sel('Booked');props['Contract status']=sel('Not sent');if(rate){props.Quote={number:rate[0]};props.Deposit={number:rate[1]};if(!paid){props['Payment status']=sel(rate[1]?'Deposit pending':'Not requested');props['Total received']={number:0};}}}
+ if(comp){
+ if(!current){Object.assign(props,{'Price before discount':{number:rate[0]},'Discount amount':{number:rate[0]},'Discount code':rt(claim.code),'Discount status':rt('Applied'),'Discount terms':rt('100% off agreed project total'),'Final project price':{number:0},Deposit:{number:0},'Total received':{number:0},'Payment status':sel('Not requested'),'Complimentary approved on':date(stamp.toISOString())});}
+ props['Complimentary booking authorization']=rt('cal-comp-v1:'+uid);
+ }
  }else{
  if(!current)return json({ok:true,ignored:true});
  if(['Planning','Booked'].includes(current.properties?.Stage?.select?.name))props.Stage=sel('Closed');
@@ -127,12 +149,12 @@ const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).
 const contractDate=t=>new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',dateStyle:'full',timeStyle:'short'}).format(new Date(t))+' ET';
 const REAL_SIGNING_UID='internal-real-signing-20261128-01';
 const isRealSigningTest=p=>swText(p,'Booking UID')===REAL_SIGNING_UID&&p['Client email']?.email==='kevincatizone@gmail.com'&&swText(p,'Session type')==='INTERNAL REAL SIGNING TEST';
-const contractPaymentReady=p=>isRealSigningTest(p)?p['Payment status']?.select?.name==='Not requested'&&p['Final project price']?.number===0&&p.Deposit?.number===0&&p['Total received']?.number===0:['Deposit paid','Paid in full'].includes(p['Payment status']?.select?.name);
+const contractPaymentReady=p=>isComplimentary(p)|| (isRealSigningTest(p)?p['Payment status']?.select?.name==='Not requested'&&p['Final project price']?.number===0&&p.Deposit?.number===0&&p['Total received']?.number===0:['Deposit paid','Paid in full'].includes(p['Payment status']?.select?.name));
 function contractData(p,quoteOverride){
  const start=p['Shoot date']?.date?.start,end=p['Shoot date']?.date?.end;
- const quote=quoteOverride??p.Quote?.number,deposit=p.Deposit?.number,received=p['Total received']?.number;
+ const quote=quoteOverride??(isComplimentary(p)?0:p.Quote?.number),deposit=p.Deposit?.number,received=p['Total received']?.number;
  const name=swText(p,'Client name'),service=swText(p,'Session type'),email=p['Client email']?.email,uid=swText(p,'Booking UID');
- if(!uid||!name||!service||!validEmail(email)||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||Date.parse(end)<=Date.parse(start)||![quote,deposit,received].every(Number.isFinite)||(isRealSigningTest(p)?quote!==0||deposit!==0||received!==0:quote<=0||deposit<=0||received<deposit||received>quote))return null;
+ if(!uid||!name||!service||!validEmail(email)||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||Date.parse(end)<=Date.parse(start)||![quote,deposit,received].every(Number.isFinite)||((isRealSigningTest(p)||isComplimentary(p))?quote!==0||deposit!==0||received!==0:quote<=0||deposit<=0||received<deposit||received>quote))return null;
  return {uid,name,service,email,start,end,quote,deposit,received};
 }
 function fingerprint(d){return JSON.stringify([d.name,d.email,d.service,d.start,d.end,d.quote,d.deposit,d.received]);}
@@ -142,7 +164,7 @@ const APPROVED='Approved for contract distribution',APPROVAL_HASH='Contract appr
 function finalContractData(p){
  const price=p['Final project price']?.number,d=contractData(p,price),offer=discountTerms(p);
  if(!offer.valid)return null;
- if(!d||!Number.isFinite(price)||(isRealSigningTest(p)?price!==0:price<=0)||price<d.received||Math.round(price*100)!==price*100&&Math.abs(Math.round(price*100)-price*100)>1e-7)return null;
+ if(!d||!Number.isFinite(price)||((isRealSigningTest(p)||isComplimentary(p))?price!==0:price<=0)||price<d.received||Math.round(price*100)!==price*100&&Math.abs(Math.round(price*100)-price*100)>1e-7)return null;
  const terms={};for(const [property,key] of Object.entries(TERMS_FIELDS)){const v=swText(p,property).trim();if(!v||v.length>1500)return null;terms[key]=v;}
  return {...d,quote:price,terms,...(offer.discount?{discount:offer.discount}:{})};
 }
@@ -238,7 +260,8 @@ async function syncContract(env,row,now,mode){
  if(!active||state!=='Not sent'||(note&&!note.startsWith('APPROVAL:'))||Date.parse(p['Shoot date']?.date?.start)<=now)return;
  if(!await approvalGate(env,row,final,now))return;
  d=final;
- if(mode==='live'&&(!Number.isFinite(Date.parse(env.SIGNWELL_LIVE_FROM))||Date.parse(p['Deposit paid on']?.date?.start)<Date.parse(env.SIGNWELL_LIVE_FROM)||!Number.isFinite(Date.parse(p['Deposit paid on']?.date?.start))))return;
+ const paymentOrCompDate=p[isComplimentary(p)?'Complimentary approved on':'Deposit paid on']?.date?.start;
+ if(mode==='live'&&(!Number.isFinite(Date.parse(env.SIGNWELL_LIVE_FROM))||Date.parse(paymentOrCompDate)<Date.parse(env.SIGNWELL_LIVE_FROM)||!Number.isFinite(Date.parse(paymentOrCompDate))))return;
  const senderEmail=mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL;
  if(!validEmail(senderEmail)||senderEmail.toLowerCase()===d.email.toLowerCase())return;
  const photographerName=String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim();
@@ -260,7 +283,7 @@ export async function syncContracts(env,now=Date.now()){
  if(!['test','live'].includes(mode)||!env.SIGNWELL_API_KEY||!env.NOTION_TOKEN)return;
  let cursor;
  do{
- const result=await notion(env,'data_sources/'+DS+'/query','POST',{filter:{or:[{property:'Contract document ID',rich_text:{is_not_empty:true}},{property:'Payment status',select:{equals:'Deposit paid'}},{property:'Payment status',select:{equals:'Paid in full'}},{property:'Booking UID',rich_text:{equals:REAL_SIGNING_UID}}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
+ const result=await notion(env,'data_sources/'+DS+'/query','POST',{filter:{or:[{property:'Contract document ID',rich_text:{is_not_empty:true}},{property:'Payment status',select:{equals:'Deposit paid'}},{property:'Payment status',select:{equals:'Paid in full'}},{property:'Booking UID',rich_text:{equals:REAL_SIGNING_UID}},{property:'Complimentary booking authorization',rich_text:{is_not_empty:true}}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
  for(const row of result.results){try{if(swText(row.properties,'Booking UID')===REAL_SIGNING_UID){const p=row.properties,f=finalContractData(p);console.info('Real signing eligibility',JSON.stringify({identityMatches:isRealSigningTest(p),paymentReady:contractPaymentReady(p),bookingReady:['Confirmed','Rescheduled'].includes(p['Booking status']?.select?.name),approved:p[APPROVED]?.checkbox===true,termsComplete:Boolean(f),fingerprintMatches:Boolean(f&&swText(p,APPROVAL_HASH)===await finalFingerprint(f)),documentExists:Boolean(swText(p,'Contract document ID')),statusNotSent:p['Contract status']?.select?.name==='Not sent',future:Date.parse(p['Shoot date']?.date?.start)>now,blockedByNote:Boolean(swText(p,'Contract automation note')&&!swText(p,'Contract automation note').startsWith('APPROVAL:'))}));}await syncContract(env,row,now,mode);}catch(e){const safe=e.message?.startsWith('SignWell status')?e.message:'network or processing error';console.error('Contract sync failed',safe);
  if(mode==='test'&&(isRealSigningTest(row.properties)||swText(row.properties,'Session type').startsWith('INTERNAL CONTRACT TEST'))&&row.properties['Client email']?.email===env.SIGNWELL_TEST_EMAIL){try{await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: '+safe+'. Check SignWell before retrying; automatic retry blocked.')});}catch{console.error('Could not persist contract diagnostic');}}}}
  cursor=result.has_more?result.next_cursor:null;
