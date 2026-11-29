@@ -74,3 +74,24 @@ test('Notion project query diagnostics are scoped to the authenticated administr
   globalThis.fetch=async()=>new Response(JSON.stringify({results:[row]}),{status:200});
   const ok=await req(f,ADMIN,'/api/projects',admin);assert.equal(ok.status,200);const {projects}=await ok.json();assert.equal(projects[0].id,id);assert.equal(projects[0].properties,undefined);
  }finally{globalThis.fetch=previous;f.db.close()}});
+
+
+test('admin project dropdown renders real selectable options from Notion results',async()=>{
+ class DOMNode{
+  constructor(tag,text=''){this.tag=tag;this.textContent=text;this.children=[];this.attrs={};this.events={}}
+  setAttribute(k,v){this.attrs[k]=v}
+  addEventListener(k,v){this.events[k]=v}
+  append(...nodes){this.children.push(...nodes.map(n=>n instanceof DOMNode?n:new DOMNode('#text',String(n))))}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes)}
+  find(pred){return pred(this)?this:this.children.map(c=>c.find(pred)).find(Boolean)}
+ }
+ const main=new DOMNode('main'),logout=new DOMNode('button'),doc={body:{dataset:{role:'admin'}},getElementById:id=>id==='main'?main:logout,createElement:tag=>new DOMNode(tag),createTextNode:text=>new DOMNode('#text',text)};
+ const records=[{id:'project-one',title:'Portraits',client_name:'Client One'},{id:'project-two',title:'Event',client_name:'Client Two'}];
+ const apiFetch=async path=>new Response(JSON.stringify(path==='/api/projects'?{projects:records}:{galleries:[]}),{status:200});
+ const source=script.slice(0,script.lastIndexOf('\n(async()=>'))+'\nreturn adminHome;';
+ const adminHome=new Function('document','Node','history','window','fetch',source)(doc,DOMNode,{replaceState(){}},{scrollTo(){}},apiFetch);
+ await adminHome();const load=main.find(n=>n.tag==='button'&&n.children.some(c=>c.textContent==='Load Notion projects'));
+ assert.ok(load);await load.events.click();
+ const select=main.find(n=>n.attrs.id==='project');
+ assert.deepEqual(select.children.map(n=>[n.tag,n.attrs.value,n.children[0]?.textContent]),[['option','','Select a confirmed Notion project'],['option','project-one','Portraits — Client One'],['option','project-two','Event — Client Two']]);
+});
