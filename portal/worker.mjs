@@ -1,6 +1,7 @@
 import {shell,css,script} from './ui.mjs';
 import {makeZip,zipEntries} from './zip.mjs';
 import {preparationGuide,questionnaireText,richText} from './preparation.mjs';
+import {SERVICES,normalizeCode,validCode,amountCents,nyDay,newCode,terms,discountedPrice} from './discounts.mjs';
 const CLIENT='clients.longislandphotoco.com', ADMIN='admin.longislandphotoco.com';
 const PROJECTS='426985ec-6c41-81a6-906a-000b5934bc6c', FROM='inquiry@longislandphotoco.com';
 const HOUR=3600000, DAY=24*HOUR, MAX_PHOTOS=500, MAX_BYTES=2_000_000_000;
@@ -259,6 +260,113 @@ async function preparationProjects(env,addr){
  const rows=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{and:[confirmedFilter,{property:'Client email',email:{equals:addr}},{property:'Shoot date',date:{after:new Date().toISOString()}}]},page_size:50});
  return rows.results.map(projectInfo).filter(p=>canPrepare(p)&&p.client_email===addr);
 }
+// A coupon request is tied to the authenticated client's actual paid booking, not a public price quote.
+function discountEditable(p){
+ const props=p?.properties||{};
+ return !!(activeBooking(p)&&Date.parse(p.date)>Date.now()&&['Deposit paid','Paid in full'].includes(p.payment)&&Number(props.Deposit?.number)>0&&p.received>=props.Deposit.number&&p.contract==='Not sent'&&!props['Approved for contract distribution']?.checkbox&&!rt(props['Contract document ID'])&&!rt(props['Stripe invoice ID'])&&!props['Invoice link']?.url&&(!rt(props['Contract automation note'])||rt(props['Contract automation note']).startsWith('APPROVAL:')));
+}
+const discountContext=p=>({code:rt(p.properties['Discount code']),status:rt(p.properties['Discount status'])});
+const redemptionFor=(env,id)=>first(env,"SELECT * FROM discount_redemptions WHERE project_id=? AND state!='void'",id);
+const discountStamp=()=>({'Approved for contract distribution':{checkbox:false},'Contract approval fingerprint':{rich_text:[]},'Contract approval date':{date:null}});
+const discountProperties=r=>({'Discount code':richText(r.code),'Discount status':richText('Pending'),'Discount terms':richText(terms(r))});
+const publicRedemption=r=>r?{code:r.code,terms:terms(r),state:r.state,synced:!!r.synced_at,price:r.gross_cents==null?null:r.gross_cents/100,discount:r.discount_cents==null?null:r.discount_cents/100,total:r.net_cents==null?null:r.net_cents/100}:null;
+async function syncClaim(env,p,r){
+ if(!discountEditable(p))fail(409,'Contract review has already started. Contact the studio about the code.');
+ const ctx=discountContext(p);
+ if(ctx.code&&(ctx.code!==r.code||ctx.status!=='Pending'))fail(409,'A different discount is already recorded. Contact the studio.');
+ if(r.synced_at&&ctx.code===r.code&&ctx.status==='Pending')return;
+ // The per-redemption lock prevents a late pending write from overwriting an applied discount.
+ const lock=Date.now(),claimed=await run(env,"UPDATE discount_redemptions SET sync_started_at=? WHERE id=? AND state='pending' AND (sync_started_at IS NULL OR sync_started_at<?)",lock,r.id,lock-60000);
+ if(claimed.meta.changes!==1)fail(409,'Code sync is in progress. Please try again shortly.');
+ try{
+  const fresh=projectInfo(await notion(env,'pages/'+p.id));if(!fresh||fresh.client_email!==r.client_email||!discountEditable(fresh))fail(409,'Contract review has already started. Contact the studio about the code.');
+  const current=discountContext(fresh);if(current.code&&(current.code!==r.code||current.status!=='Pending'))fail(409,'A different discount is already recorded.');
+  if(!current.code||current.status!=='Pending')await notion(env,'pages/'+p.id,'PATCH',{properties:{...discountProperties(r),...discountStamp()}});
+  await run(env,"UPDATE discount_redemptions SET synced_at=?,sync_started_at=NULL WHERE id=? AND state='pending' AND sync_started_at=?",Date.now(),r.id,lock);
+ }catch(e){await run(env,'UPDATE discount_redemptions SET sync_started_at=NULL WHERE id=? AND sync_started_at=?',r.id,lock);throw e}
+}
+async function clientDiscount(req,env,s,path){
+ const m=path.match(/^\/api\/discounts\/([a-f0-9-]{36})$/i);if(!m||!validId(m[1]))fail(404,'Project not found.');
+ const p=projectInfo(await notion(env,'pages/'+m[1]));if(!canPrepare(p)||p.client_email!==s.email)fail(404,'Project not found.');
+ let r=await redemptionFor(env,p.id);if(r&&r.client_email!==s.email)fail(409,'Project identity changed. Contact the studio.');
+ if(req.method==='GET')return json({editable:discountEditable(p),redemption:publicRedemption(r)});
+ if(req.method!=='POST')fail(404,'Not found.');
+ if(!discountEditable(p)||env.PORTAL_DELIVERY_ENABLED!=='yes')fail(409,'Discount codes must be redeemed before contract approval on a paid booking.');
+ if(!await rate(env,'discount:'+await sha(s.email)))fail(429,'Wait a minute before trying another code.');
+ const code=normalizeCode((await readJson(req)).code);if(!validCode(code))fail(400,'Enter a valid discount code.');
+ if(r){
+  if(r.code!==code||r.state!=='pending')fail(409,'A discount is already reserved for this project.');
+ }else{
+  if(discountContext(p).code||discountContext(p).status)fail(409,'A discount is already recorded in Notion.');
+  const id=uuid(),service=p.properties.Service?.select?.name||'Other',now=Date.now();
+  // The INSERT checks the usage cap and eligibility in the same D1 write. Unique indexes forbid stacking and repeated client redemption.
+  const result=await run(env,`INSERT OR IGNORE INTO discount_redemptions(id,project_id,client_email,client_name,project_title,code,kind,value,service,created_at)
+   SELECT ?,?,?,?,?,c.code,c.kind,c.value,?,? FROM discount_codes c WHERE c.code=? AND c.active=1
+   AND (c.service IS NULL OR c.service=?) AND (c.expires_on IS NULL OR c.expires_on>=?)
+   AND (c.max_uses=0 OR (SELECT COUNT(*) FROM discount_redemptions r WHERE r.code=c.code AND r.state!='void')<c.max_uses)`,id,p.id,s.email,p.client_name,p.title,service,now,code,service,nyDay(now));
+  r=await redemptionFor(env,p.id);if(!r||r.code!==code||r.client_email!==s.email)fail(400,'This code is invalid, expired, used, or unavailable for your session.');
+  if(result.meta.changes!==1&&r.state!=='pending')fail(409,'A discount has already been applied.');
+ }
+ try{await syncClaim(env,p,r)}catch(e){if(e instanceof Failure)throw e;fail(502,'Code reserved, but project sync is pending. Try the same code again or contact the studio.')}
+ return json({redemption:publicRedemption(await redemptionFor(env,p.id))});
+}
+async function adminDiscount(req,env,s,path){
+ if(path==='/api/discounts'&&req.method==='GET'){
+  const codes=await all(env,"SELECT c.*, (SELECT COUNT(*) FROM discount_redemptions r WHERE r.code=c.code AND r.state!='void') AS uses FROM discount_codes c ORDER BY created_at DESC LIMIT 500");
+  const redemptions=await all(env,"SELECT * FROM discount_redemptions WHERE state!='void' ORDER BY CASE state WHEN 'pending' THEN 0 WHEN 'applying' THEN 1 ELSE 2 END,created_at DESC LIMIT 500");
+  return json({codes,redemptions,services:SERVICES,today:nyDay()});
+ }
+ if(path==='/api/discounts'&&req.method==='POST'){
+  let c;try{c=newCode(await readJson(req))}catch(e){fail(400,e.message)}
+  const result=await run(env,'INSERT OR IGNORE INTO discount_codes(code,kind,value,service,expires_on,max_uses,created_at) VALUES(?,?,?,?,?,?,?)',c.code,c.kind,c.value,c.service,c.expires_on,c.max_uses,Date.now());
+  if(result.meta.changes!==1)fail(409,'That code already exists. Use a new code; issued terms cannot be altered.');
+  return json({ok:true},201);
+ }
+ const disable=path.match(/^\/api\/discounts\/codes\/([A-Z0-9-]+)\/disable$/);
+ if(disable&&req.method==='POST'){
+  if(!validCode(disable[1]))fail(404,'Code not found.');
+  const result=await run(env,'UPDATE discount_codes SET active=0 WHERE code=?',disable[1]);if(!result.meta.changes)fail(404,'Code not found.');
+  return json({ok:true});
+ }
+ const m=path.match(/^\/api\/discounts\/redemptions\/([a-f0-9-]{36})\/(apply|void)$/i);
+ if(!m||!validId(m[1])||req.method!=='POST')fail(404,'Not found.');
+ let r=await first(env,"SELECT * FROM discount_redemptions WHERE id=? AND state!='void'",m[1]);if(!r)fail(404,'Redemption not found.');
+ const p=projectInfo(await notion(env,'pages/'+r.project_id));if(!p||p.client_email!==r.client_email)fail(409,'This project identity changed. No discount changes made.');
+ const ctx=discountContext(p);
+ if(m[2]==='apply'&&r.state==='applying'&&ctx.code===r.code&&ctx.status==='Applied'&&amountCents(p.properties['Price before discount']?.number)===r.gross_cents&&amountCents(p.properties['Discount amount']?.number)===r.discount_cents&&amountCents(p.total)===r.net_cents){
+  await run(env,"UPDATE discount_redemptions SET state='applied',applied_at=?,synced_at=? WHERE id=? AND state='applying'",Date.now(),Date.now(),r.id);return json({ok:true,price:r.gross_cents/100,discount:r.discount_cents/100,total:r.net_cents/100});
+ }
+ if(!discountEditable(p))fail(409,'This project is locked. No discount changes made.');
+ if(ctx.code&&ctx.code!==r.code)fail(409,'Notion has a different discount code. Review the project.');
+ if(m[2]==='void'){
+  if(!['pending','voiding'].includes(r.state)||ctx.status==='Applied')fail(409,'Only a pending request may be declined.');
+  if(r.state==='pending'){
+   const locked=await run(env,"UPDATE discount_redemptions SET state='voiding' WHERE id=? AND state='pending' AND (sync_started_at IS NULL OR sync_started_at<?)",r.id,Date.now()-60000);
+   if(locked.meta.changes!==1)fail(409,'Redemption changed or sync is in progress. Reload.');
+  }
+  // Clear this code only, not price or payment. If Notion is unavailable, preserve the reservation.
+  if(ctx.code===r.code)await notion(env,'pages/'+p.id,'PATCH',{properties:{'Discount code':richText(''),'Discount status':richText(''),'Discount terms':richText(''),...discountStamp()}});
+  const result=await run(env,"UPDATE discount_redemptions SET state='void',sync_started_at=NULL WHERE id=? AND state='voiding'",r.id);if(result.meta.changes!==1)fail(409,'Redemption changed. Reload.');
+  return json({ok:true});
+ }
+ if(r.state==='voiding')fail(409,'Finish declining the request first.');
+ let calc;
+ if(r.state==='applying'){
+  calc={before:r.gross_cents,discount:r.discount_cents,after:r.net_cents};
+  if(calc.after<=amountCents(p.received))fail(409,'Payment amount changed while applying. Review manually before proceeding.');
+ }else{
+  try{calc=discountedPrice((await readJson(req)).gross,p.received,r.kind,r.value)}catch(e){fail(400,e.message)}
+  if(r.state==='pending')await syncClaim(env,p,r);
+  const result=await run(env,"UPDATE discount_redemptions SET state='applying',gross_cents=?,discount_cents=?,net_cents=?,synced_at=NULL WHERE id=? AND state=? AND sync_started_at IS NULL AND synced_at IS NOT NULL",calc.before,calc.discount,calc.after,r.id,r.state);
+  if(result.meta.changes!==1)fail(409,'Redemption changed. Reload.');
+ }
+ // Recheck project identity and review locks before writing the negotiated net price.
+ const fresh=projectInfo(await notion(env,'pages/'+r.project_id));if(!fresh||fresh.client_email!==r.client_email||!discountEditable(fresh)||discountContext(fresh).code!==r.code||calc.after<=amountCents(fresh.received))fail(409,'Project changed. No price was updated; review before retrying.');
+ await notion(env,'pages/'+r.project_id,'PATCH',{properties:{'Discount code':richText(r.code),'Discount terms':richText(terms(r)),'Discount status':richText('Applied'),'Price before discount':{number:calc.before/100},'Discount amount':{number:calc.discount/100},'Final project price':{number:calc.after/100},...discountStamp()}});
+ await run(env,"UPDATE discount_redemptions SET state='applied',applied_at=?,synced_at=? WHERE id=? AND state='applying'",Date.now(),Date.now(),r.id);
+ return json({ok:true,price:calc.before/100,discount:calc.discount/100,total:calc.after/100});
+}
+
 async function prepRoute(req,env,s,path){
  if(path==='/api/preparation'&&req.method==='GET')return json({projects:(await preparationProjects(env,s.email)).map(prepView)});
  const m=path.match(/^\/api\/preparation\/([a-f0-9-]{36})$/i);if(!m||!validId(m[1]))fail(404,'Project not found.');
@@ -281,7 +389,7 @@ async function preparationJob(env,now){
   const p=projectInfo(row);if(!canPrepare(p,now)||!Number.isFinite(Date.parse(row.created_time))||Date.parse(row.created_time)<since||p.properties['Preparation sent']?.date?.start)continue;
   if(processed++>=3)break;
   try{
-   const g=guideFor(p),body='Thank you for booking with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us plan; final pricing, location, usage and contract terms will be agreed separately.\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
+   const g=guideFor(p),body='Thank you for booking with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us plan; final pricing, location, usage and contract terms will be agreed separately. If you received a discount code, enter it in the portal before the contract is approved. Your deposit remains unchanged.\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
    await run(env,'INSERT OR IGNORE INTO preparation_mail(project_id,claimed_at,client_email,payload) VALUES(?,?,?,?)',p.id,now,p.client_email,body);
    const item=await first(env,'SELECT * FROM preparation_mail WHERE project_id=?',p.id);
    if(!item||item.client_email!==p.client_email)continue;
@@ -400,6 +508,7 @@ async function job(env){
 }
 function view(g){return {id:g.id,title:g.title,client_name:g.client_name,state:g.state,available:available(g),expires_at:g.expires_at,test:!!g.test,proof_state:!g.test&&g.state==='draft'?g.proof_state:'off'}}
 async function clientRoute(req,env,s,path){
+ if(path.startsWith('/api/discounts/'))return clientDiscount(req,env,s,path);
  if(path==='/api/preparation'||path.startsWith('/api/preparation/'))return prepRoute(req,env,s,path);
  if(path==='/api/galleries'&&req.method==='GET'){
   const gs=await all(env,"SELECT * FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) ORDER BY created_at DESC",s.email,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL));
@@ -481,6 +590,7 @@ async function permanentlyDelete(env,g,data){
  return json({ok:true});
 }
 async function adminRoute(req,env,s,path){
+ if(path==='/api/discounts'||path.startsWith('/api/discounts/'))return adminDiscount(req,env,s,path);
  if(path==='/api/galleries'&&req.method==='GET'){
   const gs=await all(env,'SELECT g.*, COALESCE(p.photo_count,0) AS photo_count,COALESCE(p.storage_bytes,0)+COALESCE(pr.proof_bytes,0) AS storage_bytes FROM galleries g LEFT JOIN (SELECT gallery_id,COUNT(*) AS photo_count,SUM(original_size+web_size) AS storage_bytes FROM photos GROUP BY gallery_id) p ON p.gallery_id=g.id LEFT JOIN (SELECT gallery_id,SUM(size) AS proof_bytes FROM proof_photos GROUP BY gallery_id) pr ON pr.gallery_id=g.id ORDER BY created_at DESC');
   return json({test_enabled:testEnabled(env),delivery_status:deliveryStatus(env),galleries:gs.map(g=>adminView(env,g,g.storage_bytes,g.photo_count)),storage:{bytes:gs.reduce((n,g)=>n+g.storage_bytes,0),photos:gs.reduce((n,g)=>n+g.photo_count,0),archived:gs.filter(g=>g.archived_at).length}});
@@ -580,9 +690,9 @@ export default {async fetch(req,env){
   if(path==='/api/admin-pin/login'&&req.method==='POST'&&role==='admin')return await pinSignIn(req,env);
   const s=await session(req,env,role);
   if(path==='/api/session'&&req.method==='GET'){
-   if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1'});
+   if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1',discounts:'v1'});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
-   return json({signed_in:!!s,role,gallery_management:'v1',preparation:'v1',proofing:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+   return json({signed_in:!!s,role,gallery_management:'v1',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }
   if(!s)fail(401,'Sign in to continue.');
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);

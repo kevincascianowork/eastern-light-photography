@@ -9,7 +9,7 @@ const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longis
 const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
- const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
+ const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql','0005_discount_codes.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
  const env={DB:{async batch(stmts){db.exec('BEGIN');try{const results=[];for(const st of stmts)results.push(await st.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}},prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){for(const key of Array.isArray(k)?k:[k])bucket.delete(key)},async list({prefix}){const keys=[...bucket.keys()].filter(k=>k.startsWith(prefix));return {objects:keys.slice(0,1000).map(key=>({key})),truncated:keys.length>1000}}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,PORTAL_TEST_MODE:'yes',RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
  const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
@@ -382,5 +382,59 @@ test('private proofing is distinct from final delivery; selection authorization,
   assert.equal((await req(f,CLIENT,path+'/download/original/1',client)).status,403);
   assert.equal((await req(f,ADMIN,path+'/archive',owner,'POST',{})).status,200);assert.equal((await req(f,CLIENT,proof+'/'+items[0].id,client)).status,404);
   assert.equal((await req(f,ADMIN,path+'/delete',owner,'POST',{confirm:'DELETE',backup_confirmed:true})).status,200);assert.equal(f.db.prepare('SELECT count(*) n FROM proof_photos WHERE gallery_id=?').get(id).n,0);assert.equal([...f.bucket.keys()].filter(k=>k.startsWith('g/'+id+'/')).length,0);
+ }finally{globalThis.fetch=previous;f.db.close()}
+});
+
+test('discounts enforce ownership, limits, approval, immutable offer and correct net price',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),other=await f.session(OTHER,'client'),previous=globalThis.fetch;
+ const fixtureRow=(email,fields={})=>prepFixture(email,{'Contract status':{select:{name:'Not sent'}},...fields});
+ const a=fixtureRow(ADDR),b=fixtureRow(OTHER),c=fixtureRow(ADDR),d=fixtureRow(OTHER,{'Payment status':{select:{name:'Deposit pending'}}}),e=fixtureRow(OTHER,{'Approved for contract distribution':{checkbox:true}}),rows=[a,b,c,d,e];
+ f.env.NOTION_TOKEN='mock';f.env.PORTAL_DELIVERY_ENABLED='yes';
+ globalThis.fetch=async(url,opts)=>{assert.match(url,/^https:\/\/api\.notion\.com\/v1\/pages\//);const row=rows.find(x=>url.endsWith(x.id));assert.ok(row);if(opts.method==='PATCH')Object.assign(row.properties,JSON.parse(opts.body).properties);return Response.json(row)};
+ const admin='/api/discounts',path=row=>admin+'/'+row.id,create=(code,kind,value,max_uses=0,extra={})=>req(f,ADMIN,admin,owner,'POST',{code,kind,value,max_uses,...extra});
+ const reserve=(row,cookie,code)=>req(f,CLIENT,path(row),cookie,'POST',{code});
+ const all=async()=>await(await req(f,ADMIN,admin,owner)).json();
+ try{
+  assert.equal((await req(f,CLIENT,path(a))).status,401);
+  assert.equal((await req(f,ADMIN,admin,client)).status,401);
+  assert.equal((await reserve(a,other,'WELCOME10')).status,404);
+  assert.equal((await create('WELCOME10','percent',10,1,{service:'Portraits & Headshots'})).status,201);
+  assert.equal((await create('WELCOME10','fixed',25)).status,409);
+  assert.equal((await create('SAVE25','fixed',25)).status,201);
+  assert.equal((await create('EXPIRED','fixed',25,0,{expires_on:'2000-01-01'})).status,400);
+  assert.equal((await create('EVENTS','percent',15,0,{service:'Events'})).status,201);
+  assert.equal((await reserve(a,client,'EVENTS')).status,400);
+  assert.equal((await reserve(d,other,'SAVE25')).status,404);
+  assert.equal((await reserve(e,other,'SAVE25')).status,409);
+  assert.equal((await reserve(a,client,'welcome10')).status,200);
+  assert.equal((await reserve(a,client,'WELCOME10')).status,200);
+  assert.equal((await reserve(a,client,'SAVE25')).status,409);
+  assert.equal((await reserve(b,other,'WELCOME10')).status,400);
+  assert.equal(a.properties['Discount status'].rich_text[0].text.content,'Pending');
+  assert.equal(a.properties['Final project price'].number,200);
+  const r=(await all()).redemptions[0],apply=admin+'/redemptions/'+r.id+'/apply';
+  assert.equal((await req(f,ADMIN,admin+'/codes/WELCOME10/disable',owner,'POST',{})).status,200);
+  assert.equal((await req(f,ADMIN,apply,owner,'POST',{gross:55})).status,400);
+  assert.equal((await req(f,ADMIN,apply,owner,'POST',{gross:200})).status,200);
+  assert.equal(a.properties['Final project price'].number,180);
+  assert.equal(a.properties['Discount amount'].number,20);
+  assert.equal(a.properties['Price before discount'].number,200);
+  assert.equal(a.properties['Total received'].number,50);
+  assert.equal(a.properties.Deposit.number,50);
+  assert.equal(a.properties['Approved for contract distribution'].checkbox,false);
+  assert.equal((await req(f,ADMIN,apply,owner,'POST',{gross:250})).status,200);
+  assert.equal(a.properties['Final project price'].number,225);
+  a.properties['Approved for contract distribution'].checkbox=true;
+  assert.equal((await req(f,ADMIN,apply,owner,'POST',{gross:300})).status,409);
+  assert.equal((await reserve(b,other,'SAVE25')).status,200);
+  const r2=(await all()).redemptions.find(x=>x.project_id===b.id);
+  assert.equal((await reserve(e,other,'SAVE25')).status,409);
+  assert.equal((await req(f,ADMIN,admin+'/redemptions/'+r2.id+'/void',owner,'POST',{})).status,200);
+  assert.deepEqual(b.properties['Discount code'].rich_text,[]);
+  assert.equal((await reserve(c,client,'SAVE25')).status,200);
+  const r3=(await all()).redemptions.find(x=>x.project_id===c.id);
+  assert.equal((await req(f,ADMIN,admin+'/redemptions/'+r3.id+'/apply',owner,'POST',{gross:200})).status,200);
+  assert.equal(c.properties['Final project price'].number,175);
+  assert.equal((await all()).codes.find(x=>x.code==='SAVE25').uses,1);
  }finally{globalThis.fetch=previous;f.db.close()}
 });

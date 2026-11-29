@@ -227,6 +227,14 @@ dialog img{display:block;object-fit:contain;max-width:91vw;max-height:82vh;margi
 .proof-controls input{max-width:150px}
 .proof-selected{outline:2px solid #b5bc9d;outline-offset:2px}
 @media(max-width:760px){.prep-layout,.prep-fields{grid-template-columns:1fr}.proof-controls{align-items:stretch}}
+
+.discount-panel{margin-bottom:26px;padding:18px 0;border-top:1px solid var(--line)}
+.discount-panel .discount-form input{max-width:320px}
+.discount-claims{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:20px}
+.discount-claim{border:1px solid var(--line);padding:22px;background:var(--paper)}
+.discount-claim input{max-width:220px}
+.discount-claim .actions{flex-wrap:wrap}
+.discount-form .actions{flex-wrap:wrap}
 `;
 export const script=String.raw`
 'use strict';
@@ -279,7 +287,7 @@ async function pinSetup(){
  const form=el('form',{onsubmit:async e=>{e.preventDefault();if(pin.value!==confirmPin.value){status.textContent='PINs must match.';status.classList.add('error');return}submit.disabled=true;try{await api('/admin-pin/setup','POST',{pin:pin.value,confirm_pin:confirmPin.value});pin.value=confirmPin.value='';pinAvailable=true;authPage(el('section',{class:'login'},el('h2',{},'PIN saved.'),el('p',{},'This browser is trusted for 30 days. You can now use your studio email and permanent PIN to sign in.'),el('p',{class:'muted'},'Changing the PIN invalidates previously trusted browsers. Use an email code any time to regain access.')),back)}catch(err){pin.value=confirmPin.value='';status.textContent=err.message;status.classList.add('error');submit.disabled=false}}},el('label',{for:'new-pin'},'Eight-digit PIN'),pin,el('label',{for:'confirm-pin'},'Confirm PIN'),confirmPin,submit,status);
  authPage(el('section',{class:'login'},el('h2',{},info.pin_configured?'Change your PIN.':'Set your PIN.'),el('p',{class:'muted'},'Use an eight-digit PIN that you have not shared. Saving a PIN trusts this browser for 30 days and invalidates any previous PIN devices.'),form),back)
 }
-async function home(){logout.classList.remove('hidden');try{if(role==='admin')await adminHome();else{const params=new URL(location.href).searchParams,id=params.get('gallery'),prep=params.get('prepare');if(prep)await clientPreparation(prep);else if(id)await clientGallery(id);else await clientHome()}}catch(e){clear(hero('PRIVATE ACCESS','Portal unavailable.'),frame(notice(e.message,true),button('Try again',home,'secondary')))}}
+async function home(){logout.classList.remove('hidden');try{if(role==='admin'){const params=new URL(location.href).searchParams;if(params.has('discounts'))await adminDiscounts();else if(params.has('gallery'))await adminGallery(params.get('gallery'));else await adminHome()}else{const params=new URL(location.href).searchParams,id=params.get('gallery'),prep=params.get('prepare');if(prep)await clientPreparation(prep);else if(id)await clientGallery(id);else await clientHome()}}catch(e){clear(hero('PRIVATE ACCESS','Portal unavailable.'),frame(notice(e.message,true),button('Try again',home,'secondary')))}}
 logout.onclick=async()=>{try{await api('/sign-out','POST',{});history.replaceState(null,'','/');if(role==='admin'){adminFilter='active';adminQuery=''}if(role==='admin')pinAvailable=(await api('/session')).pin_available;login()}catch(e){alert(e.message)}};
 function setGallery(id){history.replaceState(null,'','/?gallery='+encodeURIComponent(id))}
 function safeNavigate(fn){return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>alert(e.message))}
@@ -309,7 +317,8 @@ async function clientPreparation(id){
   try{await api('/preparation/'+id,'POST',{answers:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value]))});await clientPreparation(id)}catch(e){status.textContent=e.message;status.classList.add('error');submit.disabled=false}
  }},el('div',{class:'prep-fields'},fields),el('p',{class:'muted'},'Your answers are used for planning only. Final location, price, licensing and other terms are agreed separately. * Required.'),submit,status);
  const questionnaire=el('section',{class:'prep-questionnaire'},el('p',{class:'kicker'},'02 / QUESTIONNAIRE'),el('h2',{},'Tell us about your session.'),p.submitted?el('div',{},pill('Submitted'),el('p',{class:'muted'},'Received '+day(p.submitted)+'.'),el('details',{class:'disclosure'},el('summary',{},'View your submitted answers'),el('pre',{class:'prep-response'},response)),el('details',{class:'disclosure'},el('summary',{},'Replace answers'),form)):form);
- clear(heading,frame(el('div',{class:'prep-layout'},guide,questionnaire),el('p',{class:'muted'},'Questions? ',link('Email the studio','mailto:inquiry@longislandphotoco.com','text-button'))))
+ let discountPanel=null;try{discountPanel=await clientDiscountPanel(id)}catch{discountPanel=notice('Discount code entry is temporarily unavailable. Contact the studio if needed.')}
+ clear(heading,frame(discountPanel,el('div',{class:'prep-layout'},guide,questionnaire),el('p',{class:'muted'},'Questions? ',link('Email the studio','mailto:inquiry@longislandphotoco.com','text-button'))))
 }
 async function clientProofGallery(id,head,details){
  const {proof,photos}=await api('/galleries/'+id+'/proof'),root='/api/galleries/'+id+'/proof',chosen=new Set(proof.selected),status=notice(),count=el('p',{class:'count','aria-live':'polite'}),list=el('div',{class:'photos'}),locked=proof.state==='submitted';
@@ -319,6 +328,39 @@ async function clientProofGallery(id,head,details){
  for(const p of photos){const b=button('Select',()=>{if(chosen.has(p.id))chosen.delete(p.id);else if(chosen.size<proof.limit)chosen.add(p.id);refresh()},'secondary');controls.push({b,p});list.append(el('article',{class:'photo'},photoPreview(root+'/'+p.id,p.filename),el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),b)))}
  refresh();
  clear(head,frame(el('section',{class:'delivery-band'},el('div',{},pill(locked?'Selections submitted':'Proofing open'),el('h2',{},locked?'Thank you for your selections.':'Choose your favorites.'),el('p',{class:'muted'},locked?'The studio will review your selection and prepare your final edits.':'Choose up to '+proof.limit+' photographs for editing. These watermarked previews are not final downloads.')),el('div',{},count,locked?null:submit)),status,clientDetails(details,false),list))
+}
+
+const discountLabel=r=>r.kind==='percent'?(r.value/100)+'% off':money(r.value/100)+' off';
+async function clientDiscountPanel(id){
+ const {editable,redemption:r}=await api('/discounts/'+id);
+ const status=notice(),input=el('input',{id:'discount-code',type:'text',maxlength:32,autocomplete:'off',placeholder:'Enter code',value:r?.code||''}),submit=el('button',{type:'submit'},r?'Retry code sync':'Redeem code');
+ const form=el('form',{class:'discount-form',onsubmit:async e=>{e.preventDefault();submit.disabled=true;status.textContent='Checking code…';status.classList.remove('error');try{await api('/discounts/'+id,'POST',{code:input.value});await clientPreparation(id)}catch(e){status.textContent=e.message;status.classList.add('error');submit.disabled=false}}},el('label',{for:'discount-code'},'Discount code'),el('div',{class:'actions'},input,submit),status);
+ if(r)return el('section',{class:'discount-panel'},el('p',{class:'kicker'},'YOUR OFFER'),el('h2',{},r.code),pill(r.state==='applied'?'Applied':r.synced?'Reserved':'Sync pending'),el('p',{},r.terms),r.state==='applied'?stats(stat('Agreed price',money(r.price)),stat('Discount',money(r.discount)),stat('Final project total',money(r.total))):el('p',{class:'muted'},'Your studio will confirm the discounted final price before the contract is sent. Your booking deposit is unchanged.'),editable&&r.state==='pending'&&!r.synced?form:null);
+ if(!editable)return null;
+ return el('details',{class:'disclosure discount-panel'},el('summary',{},'Have a discount code?'),el('div',{class:'disclosure-body'},el('p',{class:'muted'},'Redeem a code after booking and before contract approval. Discounts apply to your agreed project total, not your deposit. One code per project.'),form));
+}
+async function adminDiscounts(){
+ history.replaceState(null,'','/?discounts=1');
+ const {codes,redemptions,services,today}=await api('/discounts'),status=notice(),code=el('input',{id:'new-code',required:'',maxlength:32,placeholder:'WELCOME10',autocomplete:'off'}),kind=el('select',{id:'discount-type'},el('option',{value:'percent'},'Percentage'),el('option',{value:'fixed'},'Fixed dollar amount')),value=el('input',{id:'discount-value',type:'number',required:'',min:0.01,step:0.01,placeholder:'10'}),service=el('select',{id:'discount-service'},el('option',{value:''},'All services'),services.map(s=>el('option',{value:s},s))),expires=el('input',{id:'discount-expiry',type:'date',min:today}),max=el('input',{id:'discount-limit',type:'number',min:0,step:1,value:0});
+ const submit=el('button',{type:'submit'},'Create discount code');
+ const field=(name,id,control,hint='')=>el('div',{class:'prep-field'},el('label',{for:id},name),control,hint?el('p',{class:'muted'},hint):null);
+ const form=el('form',{class:'prep-form',onsubmit:async e=>{e.preventDefault();submit.disabled=true;status.textContent='Saving…';status.classList.remove('error');try{await api('/discounts','POST',{code:code.value,kind:kind.value,value:Number(value.value),service:service.value,expires_on:expires.value,max_uses:Number(max.value)});await adminDiscounts()}catch(e){status.textContent=e.message;status.classList.add('error');submit.disabled=false}}},
+  el('div',{class:'prep-fields'},field('Code','new-code',code,'3–32 letters, numbers or hyphens.'),field('Discount type','discount-type',kind),field('Value','discount-value',value,'Enter 10 for 10% or $10, depending on type.'),field('Eligible service','discount-service',service),field('Expiration (ET)','discount-expiry',expires,'Blank = no expiry; valid through the selected day.'),field('Maximum total redemptions','discount-limit',max,'0 = unlimited. One use per client per code.')),submit,status);
+ const codeRows=codes.map(c=>{
+  const label=!c.active?'Disabled':c.expires_on&&c.expires_on<today?'Expired':c.max_uses&&c.uses>=c.max_uses?'Limit reached':'Active';
+  const copy=button('Copy',async()=>{try{await navigator.clipboard.writeText(c.code);copy.textContent='Copied'}catch{alert(c.code)}},'secondary');
+  const disable=c.active?button('Disable',async()=>{if(!confirm('Disable '+c.code+' for future redemptions? Existing reserved discounts will be honored.'))return;try{await api('/discounts/codes/'+encodeURIComponent(c.code)+'/disable','POST',{});await adminDiscounts()}catch(e){alert(e.message)}},'danger'):null;
+  return el('tr',{},el('td',{'data-label':'Code'},el('strong',{},c.code),el('p',{class:'muted'},discountLabel(c))),el('td',{'data-label':'Service'},c.service||'All'),el('td',{'data-label':'Uses'},c.uses+' / '+(c.max_uses||'Unlimited')),el('td',{'data-label':'Expires'},c.expires_on||'Never'),el('td',{'data-label':'Status'},pill(label)),el('td',{'data-label':'Actions'},el('div',{class:'actions'},copy,disable)))
+ });
+ const table=el('table',{class:'table'},el('thead',{},el('tr',{},['Code','Service','Uses','Expires','Status','Actions'].map(x=>el('th',{scope:'col'},x)))),el('tbody',{},codeRows));
+ const claims=redemptions.map(r=>{
+  const gross=el('input',{type:'number',min:0.01,step:0.01,placeholder:'Agreed price before discount',value:r.gross_cents==null?'':(r.gross_cents/100).toFixed(2),id:'gross-'+r.id,disabled:r.state==='applying'?'':null}),preview=notice(),local=notice();
+  const recalc=()=>{const n=Number(gross.value),d=r.kind==='percent'?Math.round(n*100*r.value/10000)/100:r.value/100;preview.textContent=n>0&&n-d>0?'Discount '+money(d)+' · Net total '+money(n-d):'Enter the agreed total (including any applicable charges) before the discount.'};gross.addEventListener('input',recalc);recalc();
+  const apply=button(r.state==='applying'?'Retry application':r.state==='applied'?'Recalculate before approval':'Apply discount',async()=>{const n=Number(gross.value);if(r.state!=='applying'&&(!Number.isFinite(n)||n<=0)){local.textContent='Enter the project price before discount.';return}if(!confirm('Update the final project price in Notion using '+r.code+'? Existing deposits remain credited. Review the contract terms afterward.'))return;apply.disabled=true;local.textContent='Saving…';try{await api('/discounts/redemptions/'+r.id+'/apply','POST',{gross:n});await adminDiscounts()}catch(e){local.textContent=e.message;local.classList.add('error');apply.disabled=false}},'secondary');
+  const decline=r.state==='pending'||r.state==='voiding'?button(r.state==='voiding'?'Retry decline':'Decline request',async()=>{if(!confirm('Decline this pending discount request? The reserved use will be released.'))return;try{await api('/discounts/redemptions/'+r.id+'/void','POST',{});await adminDiscounts()}catch(e){local.textContent=e.message;local.classList.add('error')}},'danger'):null;
+  return el('article',{class:'discount-claim'},el('div',{class:'toolbar'},el('div',{},el('h3',{},r.project_title),el('p',{class:'muted'},r.client_name+' · '+r.client_email)),pill(r.state==='applied'?'Applied':r.state==='applying'?'Applying':r.state==='voiding'?'Declining':'Reserved')),el('p',{},r.code+' · '+discountLabel(r)),r.state==='applied'?stats(stat('Before discount',money(r.gross_cents/100)),stat('Discount',money(r.discount_cents/100)),stat('Agreed total',money(r.net_cents/100))):null,el('label',{for:'gross-'+r.id},'Agreed project price before discount'),gross,preview,el('div',{class:'actions'},r.state!=='voiding'?apply:null,decline,link('Open project in Notion','https://app.notion.com/p/'+r.project_id.replaceAll('-',''),'button secondary')),local)
+ });
+ clear(hero('STUDIO / DISCOUNTS','Discount codes.','Build offers, reserve codes for verified bookings, then approve the discounted project total.',[button('Gallery management',safeNavigate(adminHome),'secondary')]),frame(stats(stat('Codes',codes.length),stat('Reserved',redemptions.filter(r=>r.state==='pending'||r.state==='applying').length),stat('Applied',redemptions.filter(r=>r.state==='applied').length)),el('details',{class:'disclosure',open:codes.length?null:''},el('summary',{},'Create a discount code'),el('div',{class:'disclosure-body'},form)),el('section',{},el('h2',{},'Your codes'),codes.length?table:empty('No discount codes yet.','Create an offer above. No discounts are active until you create one.')),el('section',{},el('h2',{},'Project redemptions'),el('p',{class:'muted'},'Use the actual agreed project price before discount, not a starting quote. Recalculate only before contract approval. The contract and balance invoice use the net total.'),claims.length?el('div',{class:'discount-claims'},claims):empty('No redemptions yet.','Client requests appear here once a code is reserved.'))))
 }
 
 function showPhoto(url,name){
@@ -425,7 +467,7 @@ async function adminHome(){
  filter.addEventListener('change',render);search.addEventListener('input',render);render();
  const totals=storage||{bytes:galleries.reduce((n,g)=>n+(g.storage_bytes||0),0),photos:galleries.reduce((n,g)=>n+(g.photo_count||0),0),archived:galleries.filter(g=>g.archived_at).length};
  const newButton=button('New gallery',()=>{newGallery.open=true;newGallery.scrollIntoView({block:'start'});load.focus()},'inverse');
- clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
+ clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('Discount codes',safeNavigate(adminDiscounts),'secondary'),button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
   frame(stats(stat('Galleries',galleries.length),stat('Stored photos',totals.photos),stat('Gallery storage',bytes(totals.bytes)),stat('Archived',totals.archived)),
    el('p',{class:'storage-note'},'Tracked portal storage includes originals, web-size copies, archives and tests; not the account-wide R2 bill.'),
    delivery_status&&delivery_status!=='configured'?notice(delivery_status==='paused'?'Live delivery is paused. Check the production delivery setting.':'Live delivery requires a Notion token and restricted live Stripe read key. No unpaid gallery will be released.',true):null,
