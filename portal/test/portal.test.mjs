@@ -59,3 +59,18 @@ test('Stripe verification requires exact signed, paid, matched, unrefunded invoi
  assert.ok(verifiedCharge(inv,pi));assert.equal(verifiedCharge(inv,{...pi,latest_charge:{...pi.latest_charge,amount_refunded:1}}),false);assert.equal(verifiedCharge(inv,{...pi,latest_charge:{...pi.latest_charge,disputed:true}}),false);
 });
 test('gallery available only before expiry and with recent verification',()=>{const now=Date.now(),g={state:'released',expires_at:now+1000,verified_at:now};assert.ok(available(g,now));assert.equal(available({...g,verified_at:now-3600001},now),false);assert.equal(available({...g,state:'revoked'},now),false)});
+
+test('Notion project query diagnostics are scoped to the authenticated administrator',async()=>{const f=fixture(),admin=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),previous=globalThis.fetch;
+ try{
+  assert.equal((await req(f,ADMIN,'/api/projects',admin)).status,503);
+  f.env.NOTION_TOKEN=' mock-token ';
+  for(const status of [400,401,403,404,429,500]){
+   globalThis.fetch=async(url,opts)=>{assert.match(url,/data_sources\/426985ec-6c41-81a6-906a-000b5934bc6c\/query$/);assert.equal(opts.headers.Authorization,'Bearer mock-token');return new Response('sensitive provider details',{status});};
+   assert.equal((await req(f,ADMIN,'/api/projects')).status,401);
+   assert.equal((await req(f,ADMIN,'/api/projects',client)).status,401);
+   const r=await req(f,ADMIN,'/api/projects',admin);assert.equal(r.status,502);const {error}=await r.json();assert.match(error,new RegExp('HTTP '+status));assert.doesNotMatch(error,/sensitive provider details|mock-token/);
+  }
+  const id=crypto.randomUUID(),row={id,parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:{Project:{title:[{plain_text:'Portrait session'}]},'Client name':{rich_text:[{plain_text:'Client'}]},'Client email':{email:ADDR},'Booking status':{select:{name:'Confirmed'}}}};
+  globalThis.fetch=async()=>new Response(JSON.stringify({results:[row]}),{status:200});
+  const ok=await req(f,ADMIN,'/api/projects',admin);assert.equal(ok.status,200);const {projects}=await ok.json();assert.equal(projects[0].id,id);assert.equal(projects[0].properties,undefined);
+ }finally{globalThis.fetch=previous;f.db.close()}});
