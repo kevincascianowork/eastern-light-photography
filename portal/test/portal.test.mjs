@@ -9,13 +9,13 @@ const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longis
 const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
- const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../migrations/0001_portal.sql',import.meta.url),'utf8'));const bucket=new Map();
+ const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
  const env={DB:{prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){bucket.delete(k)}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
  const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(other,OTHER,'Other','TEST other','released',now,now,now+86400000,now);
  db.prepare('INSERT INTO photos VALUES(?,?,?,?,?,?,?,?,?,?)').run(pid,gid,'sample.jpg','original','web',4,4,0x10f02a67,0x10f02a67,now);bucket.set('original',file);bucket.set('web',file);
- async function session(addr,role){const secret=crypto.randomUUID().replaceAll('-','').repeat(2);db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(await digest(secret),addr,role,Date.now()+86400000);return '__Host-lipc_session='+secret}
+ async function session(addr,role){const secret=crypto.randomUUID().replaceAll('-','').repeat(2);db.prepare('INSERT INTO sessions(digest,email,role,expires_at) VALUES(?,?,?,?)').run(await digest(secret),addr,role,Date.now()+86400000);return '__Host-lipc_session='+secret}
  return {db,bucket,env,gid,other,pid,session};
 }
 async function req(f,host,path,cookie,method='GET',data,origin=host){return worker.fetch(new Request(host+path,{method,headers:{...(cookie?{Cookie:cookie}:{}),...(method!=='GET'?{Origin:origin,'Content-Type':'application/json'}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})}),f.env)}
@@ -111,5 +111,48 @@ test('real project ready sync writes only gallery fields, leaves release blocked
   assert.equal((await req(f,CLIENT,'/api/galleries/'+id+'/photos/'+photo+'/web',client)).status,403);
   await req(f,ADMIN,'/api/galleries/'+id+'/recheck',owner,'POST',{});assert.equal(patches.length,1);
   await req(f,ADMIN,'/api/galleries/'+id+'/revoke',owner,'POST',{});assert.equal(f.db.prepare('SELECT state FROM galleries WHERE id=?').get(id).state,'revoked');
+ }finally{globalThis.fetch=previous;f.db.close()}
+});
+
+test('admin permanent PIN: fresh email proof, trusted browser, throttling, scoped cookies and recovery',async()=>{
+ const f=fixture(),previous=globalThis.fetch,attempts=[],samplePin='01234567',changedPin='87654321';
+ globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');attempts.push(JSON.parse(opts.body));return new Response('{}',{status:200})};
+ const cookieFrom=(r,name)=>r.headers.getSetCookie().find(x=>x.startsWith(name+'='))?.split(';')[0];
+ const signIn=async(trust=false)=>{const {challenge}=await(await req(f,ADMIN,'/api/sign-in',null,'POST',{email:OWNER})).json();const code=attempts.at(-1).text.match(/Your sign-in code: (\d{6})/)[1];return req(f,ADMIN,'/api/verify',null,'POST',{challenge,code,trust})};
+ const pinLogin=(pin,device,host=ADMIN,addr=OWNER)=>req(f,host,'/api/admin-pin/login',device,'POST',{email:addr,pin});
+ try{
+  const legacy=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client');
+  assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',legacy,'POST',{pin:samplePin,confirm_pin:samplePin})).status,403);
+  assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',null,'POST',{pin:samplePin,confirm_pin:samplePin})).status,401);
+  assert.equal((await req(f,CLIENT,'/api/admin-pin/setup',client,'POST',{pin:samplePin,confirm_pin:samplePin})).status,404);
+  assert.equal((await pinLogin(samplePin,null)).status,403);
+  const otp=await signIn();assert.equal(otp.status,200);assert.equal(otp.headers.getSetCookie().length,1);
+  const owner=cookieFrom(otp,'__Host-lipc_session');assert.ok(owner);
+  assert.equal((await(await req(f,ADMIN,'/api/session',owner)).json()).pin_setup_allowed,true);
+  assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',owner,'POST',{pin:samplePin,confirm_pin:'99999999'})).status,400);
+  assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',owner,'POST',{pin:samplePin,confirm_pin:samplePin},'https://evil.example')).status,403);
+  const setup=await req(f,ADMIN,'/api/admin-pin/setup',owner,'POST',{pin:samplePin,confirm_pin:samplePin});assert.equal(setup.status,200);
+  const device=cookieFrom(setup,'__Host-lipc_admin_device');assert.ok(device);assert.match(setup.headers.getSetCookie()[0],/Max-Age=2592000/);
+  const stored=f.db.prepare('SELECT * FROM admin_pin').get();assert.equal(stored.digest.length,64);assert.equal(stored.salt.length,64);assert.notEqual(stored.digest,samplePin);
+  assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',owner,'POST',{pin:changedPin,confirm_pin:changedPin})).status,403);
+  assert.equal((await(await req(f,ADMIN,'/api/session',device)).json()).pin_available,true);
+  assert.equal((await(await req(f,ADMIN,'/api/session')).json()).pin_available,false);
+  assert.equal((await pinLogin(samplePin,null)).status,403);
+  assert.equal((await pinLogin(samplePin,device,CLIENT)).status,401);
+  assert.equal((await pinLogin(samplePin,device,ADMIN,OTHER)).status,403);
+  const before=attempts.length,ok=await pinLogin(samplePin,device);assert.equal(ok.status,200);assert.equal(attempts.length,before);
+  const pinSession=cookieFrom(ok,'__Host-lipc_session');assert.equal((await req(f,ADMIN,'/api/galleries',pinSession)).status,200);
+  assert.equal((await req(f,CLIENT,'/api/galleries',pinSession)).status,401);
+  assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',pinSession,'POST',{pin:changedPin,confirm_pin:changedPin})).status,403);
+  for(let i=0;i<5;i++)assert.equal((await pinLogin('99999999',device)).status,400);
+  assert.equal((await pinLogin(samplePin,device)).status,429);
+  // Recovery stays available after PIN lockout, and the opt-in creates a separate trusted cookie.
+  const recovery=await signIn(true);assert.equal(recovery.status,200);assert.equal(recovery.headers.getSetCookie().length,2);
+  assert.ok(cookieFrom(recovery,'__Host-lipc_admin_device'));
+  const fresh=cookieFrom(recovery,'__Host-lipc_session'),reset=await req(f,ADMIN,'/api/admin-pin/setup',fresh,'POST',{pin:changedPin,confirm_pin:changedPin});
+  assert.equal(reset.status,200);const newDevice=cookieFrom(reset,'__Host-lipc_admin_device');
+  assert.equal((await pinLogin(changedPin,device)).status,403);assert.equal((await req(f,ADMIN,'/api/galleries',pinSession)).status,401);
+  assert.equal((await pinLogin(samplePin,newDevice)).status,400);assert.equal((await pinLogin(changedPin,newDevice)).status,200);
+  f.db.prepare('UPDATE trusted_admin_devices SET expires_at=?').run(Date.now()-1);assert.equal((await pinLogin(changedPin,newDevice)).status,403);
  }finally{globalThis.fetch=previous;f.db.close()}
 });

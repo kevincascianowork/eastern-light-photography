@@ -19,7 +19,55 @@ const fail=(status,message)=>{throw new Failure(status,message)};
 const first=(env,q,...p)=>env.DB.prepare(q).bind(...p).first();
 const all=async(env,q,...p)=>(await env.DB.prepare(q).bind(...p).all()).results;
 const run=(env,q,...p)=>env.DB.prepare(q).bind(...p).run();
-const cookie=(token,maxAge)=>'__Host-lipc_session='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+maxAge;
+const cookie=(token,maxAge,name='__Host-lipc_session')=>name+'='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+maxAge;
+const cookieValue=(req,name)=>req.headers.get('Cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='))?.slice(name.length+1);
+const TRUST_COOKIE='__Host-lipc_admin_device', TRUST_SECONDS=30*86400;
+const validPin=p=>typeof p==='string'&&/^\d{8}$/.test(p);
+async function pinDigest(env,addr,salt,pin){return hmac(env,'admin-pin:v1|'+addr+'|'+salt+'|'+pin)}
+async function pinSettings(env,addr){return first(env,'SELECT * FROM admin_pin WHERE email=?',addr)}
+async function trustedDevice(req,env,addr,pin){
+ const token=cookieValue(req,TRUST_COOKIE);
+ if(!pin||!token||!/^[a-f0-9]{64}$/.test(token))return null;
+ return first(env,'SELECT * FROM trusted_admin_devices WHERE digest=? AND email=? AND pin_version=? AND expires_at>?',await sha(token),addr,pin.salt,Date.now());
+}
+async function trustDevice(env,addr,pin){
+ const token=rand();await run(env,'INSERT INTO trusted_admin_devices(digest,email,pin_version,expires_at) VALUES(?,?,?,?)',await sha(token),addr,pin.salt,Date.now()+TRUST_SECONDS*1000);
+ return cookie(token,TRUST_SECONDS,TRUST_COOKIE);
+}
+async function issueSession(env,addr,role,{verified=false,pinVersion=null,deviceCookie=null}={}){
+ const token=rand(),seconds=role==='admin'?43200:604800,now=Date.now();
+ await run(env,'INSERT INTO sessions(digest,email,role,expires_at,email_verified_at,pin_version) VALUES(?,?,?,?,?,?)',await sha(token),addr,role,now+seconds*1000,verified&&role==='admin'?now:null,pinVersion);
+ const headers=new Headers({...baseHeaders,'Content-Type':'application/json; charset=utf-8'});headers.append('Set-Cookie',cookie(token,seconds));if(deviceCookie)headers.append('Set-Cookie',deviceCookie);
+ return new Response(JSON.stringify({ok:true}),{status:200,headers});
+}
+async function pinSignIn(req,env){
+ const data=await readJson(req),addr=email(data.email),pin=data.pin;
+ if(!validEmail(addr)||!validPin(pin))fail(400,'Enter your studio email and eight-digit PIN.');
+ if(!await rate(env,'pin:ip:'+(req.headers.get('CF-Connecting-IP')||'unknown')))fail(429,'Please wait a minute and try again, or sign in with an email code.');
+ const settings=addr===email(env.PORTAL_ADMIN_EMAIL)?await pinSettings(env,addr):null;
+ const device=await trustedDevice(req,env,addr,settings);
+ if(!device)fail(403,'Use an email code to verify this browser before PIN sign-in.');
+ // Global per-owner limit, not just per-IP or per-device; charge attempts atomically.
+ const key=await sha('permanent-pin|'+addr),window=Math.floor(Date.now()/HOUR);
+ const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<5',key,window);
+ if(gate.meta.changes!==1)fail(429,'Too many PIN attempts. Use an email code or try again after the next hour.');
+ if(!eq(settings.digest,await pinDigest(env,addr,settings.salt,pin)))fail(400,'Incorrect PIN. Use an email code if you forgot it.');
+ await run(env,'DELETE FROM auth_limits WHERE key=? AND window=?',key,window);
+ return issueSession(env,addr,'admin',{pinVersion:settings.salt});
+}
+async function setAdminPin(req,env,s){
+ const data=await readJson(req);
+ if(!validPin(data.pin)||data.pin!==data.confirm_pin)fail(400,'Enter matching eight-digit PINs.');
+ if(!s.email_verified_at||s.email_verified_at<Date.now()-10*60000)fail(403,'Sign in with a fresh email code before setting or changing your PIN.');
+ const proof=await run(env,'UPDATE sessions SET email_verified_at=NULL WHERE digest=? AND email_verified_at>?',s.digest,Date.now()-10*60000);
+ if(proof.meta.changes!==1)fail(403,'Sign in with a fresh email code first.');
+ const salt=rand(),digest=await pinDigest(env,s.email,salt,data.pin);
+ await run(env,'INSERT INTO admin_pin(email,salt,digest,updated_at) VALUES(?,?,?,?) ON CONFLICT(email) DO UPDATE SET salt=excluded.salt,digest=excluded.digest,updated_at=excluded.updated_at',s.email,salt,digest,Date.now());
+ // The new salt invalidates every earlier trusted device and PIN-created session.
+ const deviceCookie=await trustDevice(env,s.email,{salt});
+ await run(env,'DELETE FROM auth_limits WHERE key=?',await sha('permanent-pin|'+s.email));
+ return json({ok:true},200,{'Set-Cookie':deviceCookie});
+}
 const clean=(v,n=150)=>String(v||'').trim().slice(0,n);
 const escaped=v=>String(v).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const safeUrl=(v,hosts)=>{try{const u=new URL(v);return u.protocol==='https:'&&hosts.some(h=>u.hostname===h||u.hostname.endsWith('.'+h))?u.href:null}catch{return null}};
@@ -64,14 +112,16 @@ async function finishAuth(req,env,role){
  if(role==='client'&&!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' LIMIT 1",c.email))fail(403,'Access denied.');
  const used=await run(env,'UPDATE challenges SET used=1 WHERE id=? AND used=0 AND expires_at>?',id,Date.now());
  if(used.meta.changes!==1)fail(400,'Invalid or expired code.');
- const token=rand();await run(env,'INSERT INTO sessions(digest,email,role,expires_at) VALUES(?,?,?,?)',await sha(token),c.email,role,Date.now()+(role==='admin'?12*HOUR:7*DAY));
- return json({ok:true},200,{'Set-Cookie':cookie(token,role==='admin'?43200:604800)});
+ let deviceCookie=null;
+ if(role==='admin'&&data.trust===true){const settings=await pinSettings(env,c.email);if(settings)deviceCookie=await trustDevice(env,c.email,settings)}
+ return issueSession(env,c.email,role,{verified:true,deviceCookie});
 }
 async function session(req,env,role){
- const token=req.headers.get('Cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith('__Host-lipc_session='))?.slice(20);
+ const token=cookieValue(req,'__Host-lipc_session');
  if(!token||!/^[a-f0-9]{64}$/.test(token))return null;
  const s=await first(env,'SELECT * FROM sessions WHERE digest=? AND role=? AND expires_at>?',await sha(token),role,Date.now());
  if(role==='admin'&&s?.email!==email(env.PORTAL_ADMIN_EMAIL))return null;
+ if(role==='admin'&&s?.pin_version){const settings=await pinSettings(env,s.email);if(!settings||settings.salt!==s.pin_version)return null;}
  return s;
 }
 async function notion(env,path,method='GET',body,adminDiagnostic=false){
@@ -175,6 +225,7 @@ async function job(env){
  await run(env,'DELETE FROM challenges WHERE expires_at<=?',now);
  await run(env,'DELETE FROM sessions WHERE expires_at<=?',now);
  await run(env,'DELETE FROM auth_limits WHERE window<?',Math.floor(now/HOUR)-1);
+ await run(env,'DELETE FROM trusted_admin_devices WHERE expires_at<=?',now);
  // Prioritize oldest verification across active galleries; no repeated notification after expiry.
  const gs=await all(env,"SELECT * FROM galleries WHERE state IN ('ready','released') AND (expires_at IS NULL OR expires_at>?) ORDER BY COALESCE(checked_at,0),created_at LIMIT 8",now);
  for(const g of gs)try{await advance(env,g,now)}catch{console.error('Portal gallery job failed')}
@@ -284,9 +335,15 @@ export default {async fetch(req,env){
   if(req.method!=='GET'&&req.headers.get('Origin')!==url.origin)fail(403,'Invalid request origin.');
   if(path==='/api/sign-in'&&req.method==='POST')return await startAuth(req,env,role);
   if(path==='/api/verify'&&req.method==='POST')return await finishAuth(req,env,role);
+  if(path==='/api/admin-pin/login'&&req.method==='POST'&&role==='admin')return await pinSignIn(req,env);
   const s=await session(req,env,role);
-  if(path==='/api/session'&&req.method==='GET')return json({signed_in:!!s,role});
+  if(path==='/api/session'&&req.method==='GET'){
+   if(role!=='admin')return json({signed_in:!!s,role});
+   const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
+   return json({signed_in:!!s,role,pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+  }
   if(!s)fail(401,'Sign in to continue.');
+  if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);
   if(path==='/api/sign-out'&&req.method==='POST'){await run(env,'DELETE FROM sessions WHERE digest=?',s.digest);return json({ok:true},200,{'Set-Cookie':cookie('',0)})}
   return await (role==='admin'?adminRoute:clientRoute)(req,env,s,path);
  }catch(e){if(e instanceof Failure)return json({error:e.message},e.status);console.error('Portal request failed');return json({error:'Something went wrong. Please try again or contact us.'},502)}

@@ -22,8 +22,16 @@ Separate Worker, deployed from branch `client-portal`, project root `portal`. Th
 
 Secret values must never be committed or sent through chat. Existing encrypted values in another Worker are not automatically shared. Use a separate restricted key or securely re-enter an existing authorized key. `keep_vars` preserves dashboard-configured text variables across deploys. Live delivery defaults to off when absent.
 
-6. Add Cloudflare Access protection for **admin.longislandphotoco.com only**, allow only the owner's studio email, use one-time PIN, no bypass policies. The admin Worker also independently requires an app sign-in code sent to the owner email; client cookies never authorize admin access. Do not put Cloudflare Access in front of the client hostname.
+6. Add Cloudflare Access protection for **admin.longislandphotoco.com only**, allow only the owner's studio email, use one-time PIN, no bypass policies. The admin Worker independently requires either a fresh app email code or an eight-digit PIN on a previously email-verified, trusted browser; client cookies never authorize admin access. Do not put Cloudflare Access in front of the client hostname.
 7. Confirm runtime bindings DB, GALLERIES, AUTH_LIMIT and scheduled trigger every 15 minutes. Verify no public development or custom-domain access on the R2 bucket.
+
+## Administrator PIN
+
+- Apply migration `0002_admin_pin.sql` before deploying the new Worker (the documented migrations command does this automatically).
+- Sign in with the configured studio email and a fresh six-digit email code; open **PIN settings** and enter a matching eight-digit PIN twice within 10 minutes of email verification. No PIN belongs in GitHub, runtime variables, or logs.
+- Saving a PIN creates a random-salted HMAC digest protected by the existing Worker auth secret, and a separate random, host-only, HttpOnly trusted-browser token valid for 30 days. The actual PIN is never persisted. PIN login issues a normal 12-hour admin session; sign-out retains the trusted-browser token. New and expired browsers must sign in by email and explicitly opt in to trust.
+- Five PIN attempts per owner per hour and an IP rate limit; email verification remains available for recovery. Changing the PIN requires a fresh email code and invalidates old PIN sessions/devices. Use email recovery on a shared browser and do not trust it. Cloudflare Access remains an independent security layer if configured.
+- Client logins continue to use email codes only.
 
 ## Test workflow (zero-dollar, isolated)
 
@@ -44,5 +52,3 @@ Secret values must never be committed or sent through chat. Existing encrypted v
 - No automated permanent deletions: keep an independent backup of originals/finals, and review archived content at 12 months. No public print store or new taxes/marketing. Costs depend on R2 usage and Cloudflare/Resend allowances.
 - This code is a pilot, not a guarantee of production security. Local tests use SQLite and API/bucket mocks; real Cloudflare, Resend, Notion and Stripe must be verified before trusting client work.
 
-
-Deployment note: after initial Git integration, select `client-portal` as the production branch in Settings > Build > Branch control. A new push to this branch triggers the portal deployment without changing main.
