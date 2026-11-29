@@ -28,6 +28,8 @@ export async function issueComplimentary(request,env){
   const signature=hex(await crypto.subtle.sign('HMAC',await key(env),signedData(claim)));
   const url=new URL('https://cal.com/longislandphotoco/'+eventSlug);
   url.searchParams.set('duration',duration[service]);url.searchParams.set('email',email);url.searchParams.set('booking-authorization',claim+'.'+signature);
+  // Cal's webhook metadata is a second transport for the same signed claim.
+  url.searchParams.set('metadata[bookingAuthorization]',claim+'.'+signature);
   return json({ok:true,url:url.href});
  }catch{return json({ok:false,message:'Unable to check the code. Please try again.'},400)}
 }
@@ -38,16 +40,19 @@ export function complimentaryEvent(p){
 }
 export async function verifyComplimentary(p,env,now=Date.now()){
  if(!complimentaryEvent(p)||env.COMPLIMENTARY_BOOKINGS_ENABLED==='no')return null;
- const response=p.responses?.['booking-authorization']??p.bookingFieldsResponses?.['booking-authorization']??p.customInputs?.['booking-authorization'];
+ const candidates=[p.responses?.['booking-authorization'],p.bookingFieldsResponses?.['booking-authorization'],p.customInputs?.['booking-authorization'],p.metadata?.bookingAuthorization];
+ for(const response of candidates){
  const token=typeof response==='string'?response:response?.value;
- if(typeof token!=='string'||token.length>1500)return null;
+ if(typeof token!=='string'||token.length>1500)continue;
  try{
   const [claim,sig,...rest]=token.split('.');
-  if(rest.length||!/^[a-f0-9]{64}$/.test(sig)||!await crypto.subtle.verify('HMAC',await key(env),Uint8Array.from(sig.match(/../g),x=>parseInt(x,16)),signedData(claim)))return null;
+  if(rest.length||!/^[a-f0-9]{64}$/.test(sig)||!await crypto.subtle.verify('HMAC',await key(env),Uint8Array.from(sig.match(/../g),x=>parseInt(x,16)),signedData(claim)))continue;
   const d=JSON.parse(unb64(claim)),minutes=(Date.parse(p.endTime)-Date.parse(p.startTime))/60000;
-  if(!validEmail(d.email)||d.email!==String(p.attendees?.[0]?.email||'').trim().toLowerCase()||!Object.hasOwn(duration,d.service)||minutes!==duration[d.service]||!Number.isFinite(d.until)||d.until<now||!await matchCode(d.code))return null;
+  if(!validEmail(d.email)||d.email!==String(p.attendees?.[0]?.email||'').trim().toLowerCase()||!Object.hasOwn(duration,d.service)||minutes!==duration[d.service]||!Number.isFinite(d.until)||d.until<now||!await matchCode(d.code))continue;
   return d;
- }catch{return null}
+ }catch{/* Try the next transport; never accept an invalid claim. */}
+ }
+ return null;
 }
 export function isComplimentary(p){
  const uid=text(p['Booking UID']),gross=p['Price before discount']?.number;
