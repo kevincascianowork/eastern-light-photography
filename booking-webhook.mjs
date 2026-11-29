@@ -34,6 +34,42 @@ async function find(env,uid){
  if(r.results.length>1)throw Error('Duplicate booking UID');
  return r.results[0];
 }
+const CLIENTS_DS='426985ec-6c41-8123-a0da-000b606f3c2f';
+async function syncClient(env,row){
+ const p=row?.properties||{},email=p['Client email']?.email?.trim(),name=getText(p['Client name']).trim(),phone=p['Client phone']?.phone_number;
+ if(!uuid(row?.id)||row.archived||row.in_trash||!validEmail(email)||!name||name==='Client'||getText(p['Session type']).startsWith('INTERNAL')||getText(p['Booking UID']).startsWith('internal-'))return;
+ const linked=p.Client?.relation||[];
+ if(linked.length){ // Preserve manually curated relationships, but fill a missing phone for the same client.
+  if(linked.length===1&&phone&&uuid(linked[0].id)){
+   const contact=await notion(env,'pages/'+linked[0].id,'GET');
+   if(String(contact.properties?.Email?.email||'').trim().toLowerCase()===email.toLowerCase()&&!contact.properties?.Phone?.phone_number)await notion(env,'pages/'+contact.id,'PATCH',{properties:{Phone:{phone_number:phone}}});
+  }
+  return;
+ }
+ const normalized=email.toLowerCase(),filter={property:'Email',email:{equals:normalized}};
+ const found=await notion(env,'data_sources/'+CLIENTS_DS+'/query','POST',{filter:email===normalized?filter:{or:[filter,{property:'Email',email:{equals:email}}]},page_size:2});
+ if(found.has_more||found.results.length>1)throw Error('Duplicate CRM email; manual review required');
+ let client=found.results[0];
+ if(!client){
+  client=await notion(env,'pages','POST',{parent:{type:'data_source_id',data_source_id:CLIENTS_DS},properties:{Client:{title:rt(name).rich_text},Email:{email:normalized},...(phone?{Phone:{phone_number:phone}}:{})}});
+ }else if(phone&&!client.properties?.Phone?.phone_number){
+  await notion(env,'pages/'+client.id,'PATCH',{properties:{Phone:{phone_number:phone}}});
+ }
+ if(!uuid(client?.id))throw Error('Invalid CRM record');
+ await notion(env,'pages/'+row.id,'PATCH',{properties:{Client:{relation:[{id:client.id}]}}});
+}
+async function trySyncClient(env,row){
+ try{await syncClient(env,row)}catch(e){console.warn('Client CRM sync pending',e?.message?.startsWith('Notion status')?e.message:'CRM record requires retry or review')}
+}
+export async function syncProjectClients(env){
+ if(!env.NOTION_TOKEN)return;
+ let cursor;
+ do{
+  const rows=await notion(env,'data_sources/'+DS+'/query','POST',{filter:{and:[{property:'Client',relation:{is_empty:true}},{property:'Client email',email:{is_not_empty:true}},{property:'Client name',rich_text:{is_not_empty:true}}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
+  for(const row of rows.results)await trySyncClient(env,row);
+  cursor=rows.has_more?rows.next_cursor:null;
+ }while(cursor);
+}
 async function signed(request,env,raw){
  const sig=request.headers.get('X-Cal-Signature-256')||'';
  if(!/^[a-f0-9]{64}$/i.test(sig))return false;
@@ -94,7 +130,8 @@ export async function bookingWebhook(request,env){
   if(current){
    delete props['Booking UID'];delete props['Booking status'];delete props['Booking updated'];
    if(phone&&!current.properties?.['Client phone']?.phone_number&&validEmail(a.email)&&a.email.toLowerCase()===String(current.properties['Client email']?.email||'').toLowerCase())props['Client phone']={phone_number:phone};
-   await notion(env,'pages/'+current.id,'PATCH',{properties:props});
+   const saved=await notion(env,'pages/'+current.id,'PATCH',{properties:props});
+   await trySyncClient(env,saved);
    return json({ok:true});
   }
  }
@@ -113,8 +150,10 @@ export async function bookingWebhook(request,env){
  if(!current)return json({ok:true,ignored:true});
  if(['Planning','Booked'].includes(current.properties?.Stage?.select?.name))props.Stage=sel('Closed');
  }
- if(current){if(!canceled&&current.properties?.Stage?.select?.name==='Closed'&&kind==='BOOKING_RESCHEDULED')props.Stage=sel('Booked');await notion(env,'pages/'+current.id,'PATCH',{properties:props});}
- else await notion(env,'pages','POST',{parent:{type:'data_source_id',data_source_id:DS},properties:props});
+ let saved;
+ if(current){if(!canceled&&current.properties?.Stage?.select?.name==='Closed'&&kind==='BOOKING_RESCHEDULED')props.Stage=sel('Booked');saved=await notion(env,'pages/'+current.id,'PATCH',{properties:props});}
+ else saved=await notion(env,'pages','POST',{parent:{type:'data_source_id',data_source_id:DS},properties:props});
+ if(!canceled)await trySyncClient(env,saved);
  return json({ok:true});
  }catch(e){console.error('Booking synchronization failed',e?.message?.startsWith('Notion status')?e.message:e?.name);return json({ok:false,code:'SYNC_FAILED'},502);}
 }
@@ -312,7 +351,7 @@ export async function syncContracts(env,now=Date.now(),dispatchOnly=false){
 }
 
 export async function sendDueReminders(env,now=Date.now()){
- const results=await Promise.allSettled([sendSessionReminders(env,now),syncContracts(env,now)]);
+ const results=await Promise.allSettled([sendSessionReminders(env,now),syncContracts(env,now),syncProjectClients(env)]);
  for(const result of results)if(result.status==='rejected')console.error('Scheduled job failed',result.reason?.name);
 }
 
