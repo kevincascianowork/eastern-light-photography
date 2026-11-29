@@ -328,6 +328,11 @@ test('preparation portal authenticates booked clients before a gallery exists an
  };
  try{
   const x=await req(f,CLIENT,'/api/sign-in',null,'POST',{email:row.properties['Client email'].email});assert.equal(x.status,200);assert.equal(messages.length,1);assert.equal(messages[0].to[0],'new-client@example.com');
+  const {challenge}=await x.json(),code=messages[0].text.match(/Your sign-in code: (\d{6})/)[1];
+  const verified=await req(f,CLIENT,'/api/verify',null,'POST',{challenge,code});assert.equal(verified.status,200);assert.match(verified.headers.get('Set-Cookie'),/Secure; HttpOnly; SameSite=Strict/);
+  assert.equal((await req(f,CLIENT,'/api/verify',null,'POST',{challenge,code})).status,400);
+  const second=await(await req(f,CLIENT,'/api/sign-in',null,'POST',{email:row.properties['Client email'].email})).json();const secondCode=messages.at(-1).text.match(/Your sign-in code: (\d{6})/)[1];
+  row.properties['Booking status'].select.name='Canceled';assert.equal((await req(f,CLIENT,'/api/verify',null,'POST',{challenge:second.challenge,code:secondCode})).status,403);row.properties['Booking status'].select.name='Confirmed';
   const list=await(await req(f,CLIENT,'/api/preparation',client)).json();assert.equal(list.projects.length,1);assert.equal(list.projects[0].guide.title,'Headshots');
   assert.deepEqual((await(await req(f,CLIENT,'/api/preparation',other)).json()).projects,[]);
   const path='/api/preparation/'+row.id;assert.equal((await req(f,CLIENT,path)).status,401);assert.equal((await req(f,CLIENT,path,other)).status,404);
@@ -493,4 +498,14 @@ test('gallery deletion succeeds during Notion outage; deferred cleanup retries o
   assert.equal(patches,1);assert.equal(row.properties.Gallery.url,null);assert.equal(row.properties['Payment status'].select.name,'Paid in full');
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM gallery_link_cleanup').get().n,0);
  }finally{globalThis.fetch=prior;f.db.close()}
+});
+
+ test('complimentary booking can verify a code without a gallery and receives accurate preparation instructions',async()=>{
+ const f=fixture(),addr='complimentary-client@example.com',row=prepFixture(addr),p=row.properties,previous=globalThis.fetch;
+ const txt=plain_text=>({rich_text:[{plain_text}]});Object.assign(p,{'Complimentary booking authorization':txt('cal-comp-v1:production-booking-abc'),'Complimentary approved on':{date:{start:new Date().toISOString()}},'Payment status':{select:{name:'Not requested'}},Deposit:{number:0},'Total received':{number:0},'Final project price':{number:0},'Price before discount':{number:200},'Discount amount':{number:200},'Discount code':txt('EXAMPLE100'),'Discount status':txt('Applied'),'Discount terms':txt('100% off agreed project total')});
+ f.env.NOTION_TOKEN='mock';f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.PORTAL_PREPARATION_LIVE_FROM=new Date(Date.now()-60000).toISOString();const messages=[];
+ globalThis.fetch=async(url,opts)=>{if(url.includes('api.resend.com')){messages.push(JSON.parse(opts.body));return Response.json({id:'mock'})}if(url.endsWith('/query'))return Response.json({results:[row]});assert.equal(url,'https://api.notion.com/v1/pages/'+row.id);return Response.json(row)};
+ try{const {challenge}=await(await req(f,CLIENT,'/api/sign-in',null,'POST',{email:addr})).json();const code=messages[0].text.match(/Your sign-in code: (\d{6})/)[1];assert.equal((await req(f,CLIENT,'/api/verify',null,'POST',{challenge,code})).status,200);
+ let task;await worker.scheduled({cron:'5,20,35,50 * * * *'},f.env,{waitUntil(p){task=p}});await task;assert.match(messages[1].text,/complimentary booking discount has already been applied/);assert.doesNotMatch(messages[1].text,/enter it in the portal/);
+ }finally{globalThis.fetch=previous;f.db.close()}
 });
