@@ -98,6 +98,42 @@ export async function syncBalanceInvoices(env,now=Date.now()){
   cursor=result.has_more?result.next_cursor:null;
  }while(cursor);
 }
+
+// Poll existing invoices without creating, sending, charging or changing payment
+// status. A missed webhook or later credit note becomes an owner-visible exception.
+export function invoiceReconciliationIssue(row,invoice){
+ const p=row.properties||{};
+ if(internal(p)||!matchInvoice(invoice,row))return 'Invoice identity or amount metadata mismatch.';
+ const amount=cents(p['Balance invoiced']?.number);
+ if(!Number.isFinite(amount)||invoice.total!==amount)return 'Invoice total differs from the approved balance.';
+ if((invoice.pre_payment_credit_notes_amount||0)>0||(invoice.post_payment_credit_notes_amount||0)>0)return 'Stripe credit note found; reconcile before delivery.';
+ if(['void','uncollectible'].includes(invoice.status))return 'Stripe invoice '+invoice.status+'; reconcile before creating a replacement.';
+ if(invoice.status==='paid'){
+  if(invoice.amount_paid!==amount||invoice.amount_remaining!==0||invoice.amount_paid_out_of_band!==0)return 'Paid invoice has an unexpected payment amount or out-of-band payment.';
+  if(p['Payment status']?.select?.name!=='Paid in full')return 'Stripe invoice paid but Notion payment status differs; verify charge, refunds and disputes before updating.';
+ }else if(p['Payment status']?.select?.name==='Paid in full')return 'Notion indicates paid in full but Stripe invoice is not paid.';
+ return '';
+}
+export async function auditBalanceInvoices(env,now=Date.now()){
+ if(!active(env))return;
+ const stripe=new StripeClient(env.STRIPE_BALANCE_API_KEY);let cursor;
+ do{
+  const result=await notion(env,'data_sources/'+DS+'/query','POST',{filter:{property:'Stripe invoice ID',rich_text:{is_not_empty:true}},page_size:20,...(cursor?{start_cursor:cursor}:{})});
+  for(const row of result.results){
+   if(row.archived||row.in_trash||internal(row.properties)||!invoiceId(idOf(row.properties)))continue;
+   try{
+    const invoice=await stripe.request('invoices/'+idOf(row.properties));
+    const issue=invoiceReconciliationIssue(row,invoice);
+    if(issue){const message='REVIEW REQUIRED: '+issue;
+     // Preserve pre-existing review instructions, particularly ambiguous send outcomes.
+     if(!note(row.properties).startsWith('REVIEW REQUIRED'))await patch(env,row,{'Invoice automation note':rt(message)});
+    }
+   }catch(e){console.error('Invoice reconciliation unavailable',e.message?.startsWith('Stripe status')?e.message:'provider or Notion error');}
+  }
+  cursor=result.has_more?result.next_cursor:null;
+ }while(cursor);
+}
+
 export async function verifyStripeSignature(raw,header,secret,now=Date.now()){
  const pieces=String(header||'').split(',');const t=pieces.find(x=>x.startsWith('t='))?.slice(2);
  if(!/^\d+$/.test(t||'')||Math.abs(Math.floor(now/1000)-Number(t))>300)return false;
@@ -129,3 +165,4 @@ export async function stripeBalanceWebhook(request,env){
   return response({ok:true});
  }catch(e){console.error('Balance webhook failed',e.message?.startsWith('Stripe status')?e.message:'processing error');return response({ok:false},502);}
 }
+
