@@ -344,15 +344,19 @@ test('preparation portal authenticates booked clients before a gallery exists an
   row.properties['Booking status'].select.name='Canceled';assert.equal((await req(f,CLIENT,path,client)).status,404);
  }finally{globalThis.fetch=previous;f.db.close()}
 });
-test('scheduled invitations send once to eligible new bookings, skip old, internal, pending and canceled rows',async()=>{
+test('scheduled invitations wait for fully signed contracts, then send once and skip ineligible rows',async()=>{
  const f=fixture(),row=prepFixture(),old=prepFixture(),internal=prepFixture(OTHER,{'Booking UID':{rich_text:[{plain_text:'internal-contract-test'}]}}),pending=prepFixture(OTHER,{'Payment status':{select:{name:'Deposit pending'}}}),canceled=prepFixture(OTHER,{'Booking status':{select:{name:'Canceled'}}}),previous=globalThis.fetch;
+ const evidence={'Contract document ID':{rich_text:[{plain_text:'signed-contract-fixture'}]},'Contract signed':{date:{start:new Date(Date.now()-1000).toISOString()}}};for(const r of [row,old,internal,pending,canceled])Object.assign(r.properties,evidence);
+ const unsigned=prepFixture(OTHER,{...evidence,'Contract status':{select:{name:'Not sent'}}}),sentOnly=prepFixture(OTHER,{...evidence,'Contract status':{select:{name:'Sent'}}}),missingEvidence=prepFixture(OTHER,{...evidence,'Contract signed':{date:null}}),missingDocument=prepFixture(OTHER,{...evidence,'Contract document ID':{rich_text:[]}});
+ row.properties['Contract status'].select.name='Not sent';
  const now=Date.now();old.created_time=new Date(now-86400000).toISOString();f.env.PORTAL_PREPARATION_LIVE_FROM=new Date(now-60000).toISOString();f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.NOTION_TOKEN='mock';
  let sent=[],patches=[];globalThis.fetch=async(url,opts)=>{
   if(url.includes('api.resend.com')){sent.push({payload:JSON.parse(opts.body),key:opts.headers['Idempotency-Key']});return Response.json({id:'mock'})}
-  if(url.endsWith('/query'))return Response.json({results:[row,old,internal,pending,canceled]}); // mock returns all, no reliance on query filtering
+  if(url.endsWith('/query'))return Response.json({results:[row,old,internal,pending,canceled,unsigned,sentOnly,missingEvidence,missingDocument]}); // mock returns all, no reliance on query filtering
   assert.equal(url,'https://api.notion.com/v1/pages/'+row.id);patches.push(JSON.parse(opts.body).properties);return Response.json(row)
  };
- try{for(let i=0;i<2;i++){let task;await worker.scheduled({cron:'5,20,35,50 * * * *'},f.env,{waitUntil(p){task=p}});await task}
+ try{const tick=async()=>{let task;await worker.scheduled({cron:'5,20,35,50 * * * *'},f.env,{waitUntil(p){task=p}});await task};
+ await tick();assert.equal(sent.length,0);row.properties['Contract status'].select.name='Sent';await tick();assert.equal(sent.length,0);row.properties['Contract status'].select.name='Signed';await tick();await tick();
  assert.equal(sent.length,1);assert.equal(sent[0].payload.to[0],ADDR);assert.match(sent[0].payload.html,/LONG ISLAND PHOTO CO\./);assert.match(sent[0].payload.text,/\?prepare=/);assert.equal(sent[0].key,'portal-prep-'+row.id);assert.equal(patches.length,2);assert.deepEqual(Object.keys(patches[0]),['Preparation sent']);
  }finally{globalThis.fetch=previous;f.db.close()}
 });
@@ -502,7 +506,7 @@ test('gallery deletion succeeds during Notion outage; deferred cleanup retries o
 
  test('complimentary booking can verify a code without a gallery and receives accurate preparation instructions',async()=>{
  const f=fixture(),addr='complimentary-client@example.com',row=prepFixture(addr),p=row.properties,previous=globalThis.fetch;
- const txt=plain_text=>({rich_text:[{plain_text}]});Object.assign(p,{'Complimentary booking authorization':txt('cal-comp-v1:production-booking-abc'),'Complimentary approved on':{date:{start:new Date().toISOString()}},'Payment status':{select:{name:'Not requested'}},Deposit:{number:0},'Total received':{number:0},'Final project price':{number:0},'Price before discount':{number:200},'Discount amount':{number:200},'Discount code':txt('EXAMPLE100'),'Discount status':txt('Applied'),'Discount terms':txt('100% off agreed project total')});
+ const txt=plain_text=>({rich_text:[{plain_text}]});Object.assign(p,{'Contract document ID':txt('signed-contract-fixture'),'Contract signed':{date:{start:new Date().toISOString()}},'Complimentary booking authorization':txt('cal-comp-v1:production-booking-abc'),'Complimentary approved on':{date:{start:new Date().toISOString()}},'Payment status':{select:{name:'Not requested'}},Deposit:{number:0},'Total received':{number:0},'Final project price':{number:0},'Price before discount':{number:200},'Discount amount':{number:200},'Discount code':txt('EXAMPLE100'),'Discount status':txt('Applied'),'Discount terms':txt('100% off agreed project total')});
  f.env.NOTION_TOKEN='mock';f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.PORTAL_PREPARATION_LIVE_FROM=new Date(Date.now()-60000).toISOString();const messages=[];
  globalThis.fetch=async(url,opts)=>{if(url.includes('api.resend.com')){messages.push(JSON.parse(opts.body));return Response.json({id:'mock'})}if(url.endsWith('/query'))return Response.json({results:[row]});assert.equal(url,'https://api.notion.com/v1/pages/'+row.id);return Response.json(row)};
  try{const {challenge}=await(await req(f,CLIENT,'/api/sign-in',null,'POST',{email:addr})).json();const code=messages[0].text.match(/Your sign-in code: (\d{6})/)[1];assert.equal((await req(f,CLIENT,'/api/verify',null,'POST',{challenge,code})).status,200);
