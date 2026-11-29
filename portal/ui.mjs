@@ -344,12 +344,12 @@ async function clientGallery(id){
   clientDetails(details,false),gallery))
 }
 const bytes=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n+' B'};
-const adminStatus=g=>g.deleting_at?'Deletion pending':g.archived_at?'Archived':g.state==='revoked'?'Revoked':g.state==='draft'?'Draft':g.expires_at&&g.expires_at<=Date.now()?'Expired':g.state==='ready'?'Awaiting payment':g.available?(g.notified_at?'Delivered':'Released'):'Access on hold';
-const filters=[['active','Active galleries'],['all','All galleries'],['Draft','Draft'],['Awaiting payment','Awaiting payment'],['Delivered','Delivered'],['Released','Released'],['Expired','Expired'],['Archived','Archived'],['Revoked','Revoked'],['Access on hold','Access on hold'],['Deletion pending','Deletion pending']];
+const adminStatus=g=>g.deleting_at?'Deletion pending':g.archived_at?'Archived':g.test_retired?'Retired test':g.state==='revoked'?'Revoked':g.state==='draft'?'Draft':g.expires_at&&g.expires_at<=Date.now()?'Expired':g.state==='ready'?'Awaiting payment':g.available?(g.notified_at?'Delivered':'Released'):'Access on hold';
+const filters=[['active','Active galleries'],['all','All galleries'],['Draft','Draft'],['Awaiting payment','Awaiting payment'],['Delivered','Delivered'],['Released','Released'],['Expired','Expired'],['Archived','Archived'],['Retired test','Retired test'],['Revoked','Revoked'],['Access on hold','Access on hold'],['Deletion pending','Deletion pending']];
 let adminFilter='active',adminQuery='';
 async function adminHome(){
  history.replaceState(null,'','/');
- const {galleries,storage}=await api('/galleries');
+ const {galleries,storage,test_enabled,delivery_status}=await api('/galleries');
  const status=notice(),projectSelect=el('select',{id:'project'},el('option',{value:''},'Select a confirmed Notion project'));
  const load=button('Load Notion projects',async()=>{
   load.disabled=true;status.textContent='Loading projects…';
@@ -366,16 +366,16 @@ async function adminHome(){
  const newGallery=el('details',{class:'disclosure create-panel'},el('summary',{},'Create a new gallery'),el('div',{class:'disclosure-body'},
   el('p',{class:'muted'},'Select a confirmed project from Notion, then upload final images.'),
   el('div',{class:'form-grid'},el('div',{},el('label',{for:'project'},'Notion project'),projectSelect),load),
-  el('div',{class:'actions'},create,test),status));
+  el('div',{class:'actions'},create,test_enabled?test:null),status));
  const filter=el('select',{id:'gallery-filter','aria-label':'Filter galleries'},filters.map(([value,label])=>el('option',{value},label))),search=el('input',{id:'gallery-search',type:'search',placeholder:'Search projects or clients',autocomplete:'off'}),tbody=el('tbody'),count=el('p',{class:'count','aria-live':'polite'});
  filter.value=adminFilter;search.value=adminQuery;
  const render=()=>{
   adminFilter=filter.value||'active';adminQuery=search.value||'';const q=adminQuery.toLowerCase().trim();
-  const shown=galleries.filter(g=>(adminFilter==='all'||(adminFilter==='active'?!g.archived_at&&!g.deleting_at:adminStatus(g)===adminFilter))&&(!q||[g.title,g.client_name,g.client_email].some(v=>String(v||'').toLowerCase().includes(q))));
+  const shown=galleries.filter(g=>(adminFilter==='all'||(adminFilter==='active'?!g.archived_at&&!g.deleting_at&&!g.test_retired:adminStatus(g)===adminFilter))&&(!q||[g.title,g.client_name,g.client_email].some(v=>String(v||'').toLowerCase().includes(q))));
   count.textContent=shown.length+' of '+galleries.length+' galleries';
   const rows=shown.map(g=>{
    const open=safeNavigate(()=>adminGallery(g.id)),title=button(g.title,open,'project-title'),arrow=button('→',open,'table-open');arrow.setAttribute('aria-label','Open '+g.title);
-   return el('tr',{},el('td',{'data-label':'Project'},title,el('p',{class:'project-sub'},g.client_name+(g.test?' · Isolated test':''))),
+   return el('tr',{},el('td',{'data-label':'Project'},title,el('p',{class:'project-sub'},g.client_name+(g.test_retired?' · Retired test':g.test?' · Isolated test':''))),
      el('td',{'data-label':'Status'},pill(adminStatus(g))),el('td',{'data-label':'Photos'},g.photo_count),el('td',{'data-label':'Storage'},bytes(g.storage_bytes)),el('td',{'data-label':'Expires'},day(g.expires_at)),el('td',{'data-label':'Open'},arrow))
   });
   tbody.replaceChildren(...(rows.length?rows:[el('tr',{},el('td',{colspan:6},empty(galleries.length?'No matching galleries.':'No galleries yet.',galleries.length?'Try a different filter or search.':'Create a gallery using a confirmed Notion project.')))]))
@@ -386,6 +386,7 @@ async function adminHome(){
  clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
   frame(stats(stat('Galleries',galleries.length),stat('Stored photos',totals.photos),stat('Gallery storage',bytes(totals.bytes)),stat('Archived',totals.archived)),
    el('p',{class:'storage-note'},'Tracked portal storage includes originals, web-size copies, archives and tests; not the account-wide R2 bill.'),
+   delivery_status&&delivery_status!=='configured'?notice(delivery_status==='paused'?'Live delivery is paused. Check the production delivery setting.':'Live delivery requires a Notion token and restricted live Stripe read key. No unpaid gallery will be released.',true):null,
    newGallery,
    el('section',{},el('div',{class:'toolbar'},el('h2',{},'Galleries'),el('div',{class:'filter-controls'},el('div',{class:'search-field'},el('label',{for:'gallery-search'},'Search'),search),el('div',{},el('label',{for:'gallery-filter'},'Status'),filter))),count,
     el('table',{class:'table'},el('thead',{},el('tr',{},['Project / client','Status','Photos','Storage','Expires','Open'].map(x=>el('th',{scope:'col'},x)))),tbody))))
@@ -397,7 +398,7 @@ async function adminGallery(id,manageOpen=false){
  setGallery(id);
  const {gallery:g,photos,link:clientLink}=await api('/galleries/'+id),status=notice(),uploadStatus=notice(),manageStatus=notice();
  const back=button('All galleries',safeNavigate(adminHome),'secondary');
- const head=hero(g.test?'STUDIO / ISOLATED TEST':'STUDIO / GALLERY',g.title,g.client_name+' · '+g.client_email,[back]);
+ const head=hero(g.test_retired?'STUDIO / RETIRED TEST':g.test?'STUDIO / ISOLATED TEST':'STUDIO / GALLERY',g.title,g.client_name+' · '+g.client_email,[back]);
  const summary=stats(stat('Status',adminStatus(g)),stat('Photographs',photos.length),stat('Storage',bytes(g.storage_bytes)),stat('Access expires',day(g.expires_at)),stat('Delivery email',g.notified_at?'Sent':'Not sent'));
  const upload=el('input',{type:'file',accept:'image/jpeg,.jpeg,.jpg',multiple:'',id:'upload'}),progress=el('progress',{class:'progress hidden',max:1,value:0,'aria-label':'Upload progress'});
  const up=button('Upload selected JPEGs',async()=>{
@@ -422,18 +423,18 @@ async function adminGallery(id,manageOpen=false){
  const restore=button('Restore gallery',()=>{if(confirm('Restore this gallery? Client access will still require current payment verification and a valid expiration date.'))perform('restore',{},restore)},'secondary');
  const days=el('input',{type:'number',id:'extend-days',min:1,max:365,step:1,value:30});
  const extend=button('Extend access',()=>{const n=Number(days.value);if(!Number.isInteger(n)||n<1||n>365){manageStatus.textContent='Enter between 1 and 365 days.';return}if(confirm('Add '+n+' days to the later of today or the current expiration? Payment must still be verified.'))perform('extend',{days:n},extend)},'secondary');
- const canEdit=!g.archived_at&&!g.deleting_at&&g.state==='draft',openClient=el('a',{class:'button secondary',href:clientLink,rel:'noopener noreferrer',target:'_blank'},'Open client portal');
+ const canEdit=!g.test_retired&&!g.archived_at&&!g.deleting_at&&g.state==='draft',openClient=el('a',{class:'button secondary',href:clientLink,rel:'noopener noreferrer',target:'_blank'},'Open client portal');
  const delivery=el('section',{class:'control-section'},
   el('p',{class:'kicker'},'01 / DELIVERY'),el('h2',{},'Delivery'),pill(adminStatus(g)),
-  el('p',{class:'muted section'},g.deleting_at?'Deletion is pending. Client access is locked.':g.archived_at?'This gallery is archived. Client access and reminders are paused.':g.state==='revoked'?'Client access is revoked. Your files are still private.':g.test?'Isolated test. Delivery is limited to the configured test email.':g.state==='draft'?'Upload final JPEGs, then mark the gallery ready. Delivery requires verified payment and a signed agreement.':g.notified_at?'The client has received the delivery email. Access remains subject to payment verification.':'Delivery is released automatically after the signed agreement and matching Stripe payment are verified.'),
+  el('p',{class:'muted section'},g.deleting_at?'Deletion is pending. Client access is locked.':g.archived_at?'This gallery is archived. Client access and reminders are paused.':g.state==='revoked'?'Client access is revoked. Your files are still private.':g.test_retired?'Retired test gallery. Client access and automated mail are disabled. You may archive or delete these files.':g.test?'Isolated test. Delivery is limited to the configured test email.':g.state==='draft'?'Upload final JPEGs, then mark the gallery ready. Delivery requires verified payment and a signed agreement.':g.notified_at?'The client has received the delivery email. Access remains subject to payment verification.':'Delivery is released automatically after the signed agreement and matching Stripe payment are verified.'),
   g.note?notice(g.note):null,
-  canEdit?el('div',{},ready,!photos.length?el('p',{class:'muted'},'Upload at least one photograph first.'):null):!g.archived_at&&!g.deleting_at&&g.state!=='revoked'?el('div',{class:'actions'},recheck,openClient):null,status);
+  canEdit?el('div',{},ready,!photos.length?el('p',{class:'muted'},'Upload at least one photograph first.'):null):!g.test_retired&&!g.archived_at&&!g.deleting_at&&g.state!=='revoked'?el('div',{class:'actions'},recheck,openClient):null,status);
  const lifecycle=el('details',{class:'disclosure control-section',open:manageOpen||g.archived_at||g.deleting_at||g.state==='revoked'?'':null},
   el('summary',{},el('span',{},el('span',{class:'kicker'},'02 / ACCESS'),el('span',{class:'retention-title'},'Manage access & retention'))));
  const controls=el('div',{class:'disclosure-body'},
   g.deleting_at?notice('Deletion is incomplete. Access is locked; retry below to finish.',true):g.archived_at?notice('Archived on '+day(g.archived_at)+'. Client access and reminders are paused.'):el('p',{class:'muted'},'Archive a gallery to suspend access and remove it from the active gallery list. Files are retained.'),
-  !g.deleting_at?el('div',{class:'actions'},g.archived_at||g.state==='revoked'?restore:null,!g.archived_at?archive:null,!g.archived_at&&g.state!=='revoked'&&g.state!=='draft'?revoke:null):null,
-  !g.archived_at&&!g.deleting_at&&g.state==='released'?el('div',{class:'section'},el('label',{for:'extend-days'},'Additional access days (1–365)'),el('div',{class:'extend-row'},days,extend),el('p',{class:'muted'},'Added to the later of today or the current expiration. Notion and the reminder update after verification.')):null,
+  !g.deleting_at?el('div',{class:'actions'},!g.test_retired&&(g.archived_at||g.state==='revoked')?restore:null,!g.archived_at?archive:null,!g.archived_at&&g.state!=='revoked'&&g.state!=='draft'?revoke:null):null,
+  !g.test_retired&&!g.archived_at&&!g.deleting_at&&g.state==='released'?el('div',{class:'section'},el('label',{for:'extend-days'},'Additional access days (1–365)'),el('div',{class:'extend-row'},days,extend),el('p',{class:'muted'},'Added to the later of today or the current expiration. Notion and the reminder update after verification.')):null,
   el('p',{class:'muted section'},g.retention_until?'Retain through '+day(g.retention_until)+'. Keep an independent backup; archiving does not delete files.':'Keep an independent backup before permanently deleting any images.'));
  if(g.archived_at||g.deleting_at){
   const eligible=!g.retention_until||g.retention_until<=Date.now(),typed=el('input',{type:'text',id:'confirm-delete',autocomplete:'off',placeholder:'DELETE'}),backup=el('input',{type:'checkbox',id:'backup-confirmed',class:'trust-check'});

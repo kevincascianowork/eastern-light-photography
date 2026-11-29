@@ -10,7 +10,7 @@ const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
  const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
- const env={DB:{async batch(stmts){db.exec('BEGIN');try{const results=[];for(const st of stmts)results.push(await st.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}},prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){for(const key of Array.isArray(k)?k:[k])bucket.delete(key)},async list({prefix}){const keys=[...bucket.keys()].filter(k=>k.startsWith(prefix));return {objects:keys.slice(0,1000).map(key=>({key})),truncated:keys.length>1000}}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
+ const env={DB:{async batch(stmts){db.exec('BEGIN');try{const results=[];for(const st of stmts)results.push(await st.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}},prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){for(const key of Array.isArray(k)?k:[k])bucket.delete(key)},async list({prefix}){const keys=[...bucket.keys()].filter(k=>k.startsWith(prefix));return {objects:keys.slice(0,1000).map(key=>({key})),truncated:keys.length>1000}}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,PORTAL_TEST_MODE:'yes',RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
  const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(other,OTHER,'Other','TEST other','released',now,now,now+86400000,now);
@@ -285,4 +285,32 @@ test('verified real gallery extension updates Notion expiry and does not send a 
   assert.equal((await req(f,ADMIN,p+'/extend',owner,'POST',{days:10})).status,200);
   assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);assert.equal(sent,0);assert.equal(patches.length,1);
  }finally{globalThis.fetch=previous;f.db.close()}
+});
+
+test('production retires all isolated test paths without removing stored galleries or sending mail',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),path='/api/galleries/'+f.gid,prev=globalThis.fetch;let calls=0;
+ f.env.PORTAL_DELIVERY_ENABLED='yes'; // Even stale explicit test mode cannot override production delivery.
+ f.env.NOTION_TOKEN='mock-token';f.env.STRIPE_PORTAL_READ_KEY='rk_live_mock';
+ globalThis.fetch=async()=>{calls++;throw Error('No provider request expected for retired tests')};
+ try{
+  const session=await(await req(f,ADMIN,'/api/session')).json();assert.equal(session.test_mode,false);assert.equal(session.delivery_status,'configured');
+  assert.equal((await req(f,ADMIN,'/api/galleries',owner,'POST',{test:true})).status,403);
+  const admin=await(await req(f,ADMIN,'/api/galleries',owner)).json();assert.equal(admin.test_enabled,false);assert.equal(admin.galleries.find(g=>g.id===f.gid).test_retired,true);
+  assert.equal((await req(f,CLIENT,path,client)).status,404);
+  assert.equal((await req(f,CLIENT,path+'/photos/'+f.pid+'/web',client)).status,404);
+  assert.deepEqual((await(await req(f,CLIENT,'/api/galleries',client)).json()).galleries,[]);
+  assert.ok((await(await req(f,CLIENT,'/api/sign-in',null,'POST',{email:ADDR})).json()).challenge);
+  assert.equal((await req(f,ADMIN,path+'/recheck',owner,'POST',{})).status,409);
+  let task;await worker.scheduled({},f.env,{waitUntil(p){task=p}});await task;
+  assert.equal(calls,0);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM galleries').get().n,2);
+  assert.equal((await req(f,ADMIN,path+'/archive',owner,'POST',{})).status,200);
+  assert.equal((await req(f,ADMIN,path+'/restore',owner,'POST',{})).status,409);
+  assert.equal(f.bucket.size,2);
+  delete f.env.STRIPE_PORTAL_READ_KEY;
+  assert.equal((await(await req(f,ADMIN,'/api/session')).json()).delivery_status,'connection-required');
+  f.env.PORTAL_DELIVERY_ENABLED='no';delete f.env.PORTAL_TEST_MODE;
+  assert.equal((await(await req(f,ADMIN,'/api/session')).json()).test_mode,false);
+  assert.equal((await req(f,ADMIN,'/api/galleries',owner,'POST',{test:true})).status,403);
+ }finally{globalThis.fetch=prev;f.db.close()}
 });

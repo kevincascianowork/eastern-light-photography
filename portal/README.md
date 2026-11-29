@@ -13,14 +13,15 @@ Separate Worker, deployed from branch `client-portal`, project root `portal`. Th
 | Name | Type | Value |
 |---|---|---|
 | PORTAL_ADMIN_EMAIL | Text | The single owner-approved studio email |
-| PORTAL_TEST_EMAIL | Text | Owner's designated test recipient |
+| PORTAL_TEST_EMAIL | Text | Legacy local/sandbox test recipient; ignored in production |
+| PORTAL_TEST_MODE | Text | no in production; explicit yes only in an isolated sandbox with live delivery disabled |
 | PORTAL_AUTH_SECRET | Secret | Random 32-byte / 64-hex string (generate locally with openssl rand -hex 32 or password manager). |
 | RESEND_API_KEY | Secret | Sending-only, verified LIPC domain; do not expose |
 | NOTION_TOKEN | Secret | Integration with authorized access and update capability for Shoots & Projects |
 | STRIPE_PORTAL_READ_KEY | Secret | Restricted LIVE read-only Stripe key: Invoices, Invoice Payments, Payment Intents, Charges (plus dependent read permission if required) |
-| PORTAL_DELIVERY_ENABLED | Text | no initially; change to yes only after completing test and verifying final-invoice activation |
+| PORTAL_DELIVERY_ENABLED | Text | yes in production (Wrangler); no pauses live delivery |
 
-Secret values must never be committed or sent through chat. Existing encrypted values in another Worker are not automatically shared. Use a separate restricted key or securely re-enter an existing authorized key. `keep_vars` preserves dashboard-configured text variables across deploys. Live delivery defaults to off when absent.
+Secret values must never be committed or sent through chat. Existing encrypted values in another Worker are not automatically shared. Use a separate restricted key or securely re-enter an existing authorized key. `keep_vars` preserves dashboard-configured text variables across deploys. Live delivery defaults to off when absent. Production Wrangler config enables live delivery and disables test mode, preserving the existing encrypted secrets. The admin dashboard warns if the live flag or required payment/Notion bindings are missing. Existing isolated tests are retained for archive/deletion only, excluded from client listings and delivery jobs.
 
 6. Add Cloudflare Access protection for **admin.longislandphotoco.com only**, allow only the owner's studio email, use one-time PIN, no bypass policies. The admin Worker independently requires either a fresh app email code or an eight-digit PIN on a previously email-verified, trusted browser; client cookies never authorize admin access. Do not put Cloudflare Access in front of the client hostname.
 7. Confirm runtime bindings DB, GALLERIES, AUTH_LIMIT and scheduled trigger every 15 minutes. Verify no public development or custom-domain access on the R2 bucket.
@@ -33,9 +34,9 @@ Secret values must never be committed or sent through chat. Existing encrypted v
 - Five PIN attempts per owner per hour and an IP rate limit; email verification remains available for recovery. Changing the PIN requires a fresh email code and invalidates old PIN sessions/devices. Use email recovery on a shared browser and do not trust it. Cloudflare Access remains an independent security layer if configured.
 - Client logins continue to use email codes only. Both portals submit eligible code requests directly to Resend in the sign-in request, without waiting for a scheduled job. A transient network or server failure retries once with the same idempotency key; explicit delivery or rate-limit errors are shown. The resend button requests a fresh code and retires the prior challenge only after the new send is accepted. Five requests per minute (IP/email) and eight per hour (role/email) protect against abuse. Unknown addresses are not sent codes and receive a generic response. Provider acceptance is not a guarantee of inbox placement; check its delivery event if a user reports a missing code.
 
-## Test workflow (zero-dollar, isolated)
+## Historical test workflow (zero-dollar, local/sandbox only)
 
-- Set only the initial owner/test email, auth secret and Resend secret; keep live flag off. The test never queries Notion or Stripe and never creates a payment.
+- Never use this mode in the production Worker. In an independent sandbox set PORTAL_TEST_MODE=yes, use a test recipient and separate storage/credentials, and keep the live flag off. The test never queries Notion or Stripe and never creates a payment.
 - Open the admin hostname and sign in with your authorized email/code. Create isolated test gallery, upload a few non-sensitive JPEGs, mark ready. Only the configured test recipient gets a branded TEST delivery message.
 - Sign into the client hostname with the test email. Check individual original/web downloads, ZIP archives, favorites, mobile layout, expiration, and sign-out.
 - Revoke the test gallery; verify its URLs no longer provide photos. Admin can still inspect private uploaded photos. Do not delete production data.

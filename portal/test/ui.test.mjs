@@ -73,7 +73,7 @@ test('editorial portal shell and both login roles use the branded layout and ema
 test('studio dashboard search, status filter and project picker remain functional',async()=>{
  const f=fixture('admin');await f.views.adminHome();
  const rows=()=>f.main.all(n=>n.tag==='tr').filter(n=>n.children.some(c=>c.tag==='td'));
- assert.equal(rows().length,2);assert.match(f.main.textContent,/Gallery storage/);
+ assert.equal(rows().length,2);assert.match(f.main.textContent,/Gallery storage/);assert.equal(buttonNamed(f.main,'Create isolated test gallery'),undefined);
  const search=f.main.find(n=>n.attrs.id==='gallery-search');search.value='commercial';search.events.input();assert.equal(rows().length,1);assert.match(rows()[0].textContent,/Commercial shoot/);
  search.value='';search.events.input();const filter=f.main.find(n=>n.attrs.id==='gallery-filter');filter.value='Archived';filter.events.change();assert.equal(rows().length,1);assert.match(rows()[0].textContent,/Family shoot/);
  buttonNamed(f.main,'New gallery').events.click();assert.ok(f.main.find(n=>n.tag==='details'&&n.className.includes('create-panel')).open);

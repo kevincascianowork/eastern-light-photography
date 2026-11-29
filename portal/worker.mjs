@@ -71,6 +71,8 @@ async function setAdminPin(req,env,s){
 const clean=(v,n=150)=>String(v||'').trim().slice(0,n);
 const escaped=v=>String(v).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const safeUrl=(v,hosts)=>{try{const u=new URL(v);return u.protocol==='https:'&&hosts.some(h=>u.hostname===h||u.hostname.endsWith('.'+h))?u.href:null}catch{return null}};
+const testEnabled=env=>env.PORTAL_TEST_MODE==='yes'&&env.PORTAL_DELIVERY_ENABLED!=='yes';
+const deliveryStatus=env=>env.PORTAL_DELIVERY_ENABLED!=='yes'?'paused':env.NOTION_TOKEN&&/^rk_live_/.test(env.STRIPE_PORTAL_READ_KEY||'')?'configured':'connection-required';
 const configured=env=>env.DB&&env.GALLERIES&&env.AUTH_LIMIT&&env.RESEND_API_KEY&&env.PORTAL_AUTH_SECRET?.length>=32&&validEmail(email(env.PORTAL_ADMIN_EMAIL));
 async function readJson(req){if(!req.headers.get('Content-Type')?.startsWith('application/json'))fail(415,'JSON required');if(Number(req.headers.get('Content-Length')||0)>10000)fail(413,'Request too large');const t=await req.text();if(t.length>10000)fail(413,'Request too large');try{return JSON.parse(t)}catch{fail(400,'Invalid request')}}
 async function hmac(env,value){const k=await crypto.subtle.importKey('raw',enc.encode(env.PORTAL_AUTH_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);return hex(await crypto.subtle.sign('HMAC',k,enc.encode(value)))}
@@ -100,7 +102,7 @@ async function startAuth(req,env,role){
  const window=Math.floor(Date.now()/HOUR),key=await sha(role+'|'+addr);
  const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<8',key,window);
  if(gate.meta.changes!==1)fail(429,'Too many code requests. Try again after the next hour.');
- const allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL LIMIT 1",addr);
+ const allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) LIMIT 1",addr,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL));
  if(!allowed)return json({challenge:id}); // Do not reveal whether a client exists.
  // Rejection sampling for unbiased 6 digit codes.
  let n;do{n=crypto.getRandomValues(new Uint32Array(1))[0]}while(n>=4294000000);
@@ -130,7 +132,7 @@ async function finishAuth(req,env,role){
  const attempt=await run(env,'UPDATE challenges SET attempts=attempts+1 WHERE id=? AND used=0 AND attempts<5',id);
  if(attempt.meta.changes!==1||!eq(c.digest,await hmac(env,id+'|'+role+'|'+c.email+'|'+code)))fail(400,'Invalid or expired code.');
  if(role==='admin'&&c.email!==email(env.PORTAL_ADMIN_EMAIL))fail(403,'Access denied.');
- if(role==='client'&&!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL LIMIT 1",c.email))fail(403,'Access denied.');
+ if(role==='client'&&!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) LIMIT 1",c.email,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL)))fail(403,'Access denied.');
  const used=await run(env,'UPDATE challenges SET used=1 WHERE id=? AND used=0 AND expires_at>?',id,Date.now());
  if(used.meta.changes!==1)fail(400,'Invalid or expired code.');
  let deviceCookie=null;
@@ -181,7 +183,7 @@ export function verifiedCharge(invoice,pi){
 }
 async function getProject(env,g){const r=await notion(env,'pages/'+g.project_id);const info=projectInfo(r);if(!info||info.client_email!==g.client_email)fail(409,'Project identity changed or unavailable.');return info}
 async function checkPayment(env,g){
- if(g.test)return validEmail(email(env.PORTAL_TEST_EMAIL))&&g.client_email===email(env.PORTAL_TEST_EMAIL);
+ if(g.test)return testEnabled(env)&&validEmail(email(env.PORTAL_TEST_EMAIL))&&g.client_email===email(env.PORTAL_TEST_EMAIL);
  if(env.PORTAL_DELIVERY_ENABLED!=='yes'||!/^rk_live_/.test(env.STRIPE_PORTAL_READ_KEY||''))return false;
  const info=await getProject(env,g),id=rt(info.properties['Stripe invoice ID']);
  if(!/^in_[a-zA-Z0-9]+$/.test(id))return false;
@@ -214,7 +216,7 @@ async function syncReady(env,g){
 async function advance(env,g,now=Date.now()){
  if(!g)return;
  g=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
- if(!g||g.archived_at||g.deleting_at||!['ready','released'].includes(g.state))return;
+ if(!g||g.archived_at||g.deleting_at||(g.test&&!testEnabled(env))||!['ready','released'].includes(g.state))return;
  await run(env,'UPDATE galleries SET checked_at=? WHERE id=?',now,g.id);
  if(g.expires_at&&g.expires_at<=now)return;
  if(g.state==='ready'&&!g.test&&!g.synced_at){try{await syncReady(env,g)}catch{await run(env,"UPDATE galleries SET note='Notion sync failed. Review connection.' WHERE id=?",g.id);return}}
@@ -250,19 +252,19 @@ async function job(env){
  await run(env,'DELETE FROM auth_limits WHERE window<?',Math.floor(now/HOUR)-1);
  await run(env,'DELETE FROM trusted_admin_devices WHERE expires_at<=?',now);
  // Prioritize oldest verification across active galleries; no repeated notification after expiry.
- const gs=await all(env,"SELECT * FROM galleries WHERE state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL AND (expires_at IS NULL OR expires_at>?) ORDER BY COALESCE(checked_at,0),created_at LIMIT 8",now);
+ const gs=await all(env,"SELECT * FROM galleries WHERE state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR ?=1) AND (expires_at IS NULL OR expires_at>?) ORDER BY COALESCE(checked_at,0),created_at LIMIT 8",Number(testEnabled(env)),now);
  for(const g of gs)try{await advance(env,g,now)}catch{console.error('Portal gallery job failed')}
 }
 function view(g){return {id:g.id,title:g.title,client_name:g.client_name,state:g.state,available:available(g),expires_at:g.expires_at,test:!!g.test}}
 async function clientRoute(req,env,s,path){
  if(path==='/api/galleries'&&req.method==='GET'){
-  const gs=await all(env,"SELECT * FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL ORDER BY created_at DESC",s.email);
-  return json({galleries:gs.map(view)});
+  const gs=await all(env,"SELECT * FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) ORDER BY created_at DESC",s.email,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL));
+  return json({galleries:gs.map(g=>({...view(g),available:available(g)&&(g.test?testEnabled(env):env.PORTAL_DELIVERY_ENABLED==='yes')}))});
  }
  const m=path.match(/^\/api\/galleries\/([a-f0-9-]{36})(?:\/(.*))?$/i);if(!m||!validId(m[1]))fail(404,'Not found.');
  const g=await first(env,"SELECT * FROM galleries WHERE id=? AND client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL",m[1],s.email);if(!g)fail(404,'Gallery not found.');
  const sub=m[2]||'';
- if(g.test&&g.client_email!==email(env.PORTAL_TEST_EMAIL))fail(404,'Gallery not found.');
+ if(g.test&&(!testEnabled(env)||g.client_email!==email(env.PORTAL_TEST_EMAIL)))fail(404,'Gallery not found.');
  if(!sub&&req.method==='GET'){
   let details=null;if(!g.test)try{const p=await getProject(env,g);details={date:p.date,total:p.total,received:p.received,payment:p.payment,contract:p.contract,invoice:p.invoice,agreement:p.agreement}}catch{}
   const photos=available(g)&&(g.test||env.PORTAL_DELIVERY_ENABLED==='yes')?await all(env,'SELECT p.id,p.filename,p.original_size,EXISTS(SELECT 1 FROM favorites f WHERE f.gallery_id=p.gallery_id AND f.photo_id=p.id AND f.client_email=?) AS favorite FROM photos p WHERE p.gallery_id=? ORDER BY p.created_at,p.id',s.email,g.id):[];
@@ -290,8 +292,8 @@ async function clientRoute(req,env,s,path){
 const validFile=async(f,max)=>f&&typeof f.arrayBuffer==='function'&&f.size>=4&&f.size<=max&&f.type==='image/jpeg'&&((b)=>b[0]===255&&b[1]===216&&b[2]===255)(new Uint8Array(await f.slice(0,3).arrayBuffer()));
 const crcValid=x=>typeof x==='string'&&/^\d{1,10}$/.test(x)&&Number(x)<=0xffffffff;
 const retentionUntil=g=>!g.test&&(g.released_at||g.notified_at)?Math.max(g.released_at||0,g.notified_at||0)+365*DAY:null;
-function adminView(g,storageBytes=0,photoCount=0){
- return {...view(g),client_email:g.client_email,project_id:g.project_id,photo_count:photoCount,storage_bytes:storageBytes,note:g.note,notified_at:g.notified_at,released_at:g.released_at,archived_at:g.archived_at,deleting_at:g.deleting_at,retention_until:retentionUntil(g)};
+function adminView(env,g,storageBytes=0,photoCount=0){
+ return {...view(g),available:available(g)&&(g.test?testEnabled(env):env.PORTAL_DELIVERY_ENABLED==='yes'),test_retired:!!g.test&&!testEnabled(env),client_email:g.client_email,project_id:g.project_id,photo_count:photoCount,storage_bytes:storageBytes,note:g.note,notified_at:g.notified_at,released_at:g.released_at,archived_at:g.archived_at,deleting_at:g.deleting_at,retention_until:retentionUntil(g)};
 }
 async function permanentlyDelete(env,g,data){
  if(data.confirm!=='DELETE'||data.backup_confirmed!==true)fail(400,'Type DELETE and confirm your independent backup.');
@@ -335,7 +337,7 @@ async function permanentlyDelete(env,g,data){
 async function adminRoute(req,env,s,path){
  if(path==='/api/galleries'&&req.method==='GET'){
   const gs=await all(env,'SELECT g.*, COALESCE(p.photo_count,0) AS photo_count,COALESCE(p.storage_bytes,0) AS storage_bytes FROM galleries g LEFT JOIN (SELECT gallery_id,COUNT(*) AS photo_count,SUM(original_size+web_size) AS storage_bytes FROM photos GROUP BY gallery_id) p ON p.gallery_id=g.id ORDER BY created_at DESC');
-  return json({galleries:gs.map(g=>adminView(g,g.storage_bytes,g.photo_count)),storage:{bytes:gs.reduce((n,g)=>n+g.storage_bytes,0),photos:gs.reduce((n,g)=>n+g.photo_count,0),archived:gs.filter(g=>g.archived_at).length}});
+  return json({test_enabled:testEnabled(env),delivery_status:deliveryStatus(env),galleries:gs.map(g=>adminView(env,g,g.storage_bytes,g.photo_count)),storage:{bytes:gs.reduce((n,g)=>n+g.storage_bytes,0),photos:gs.reduce((n,g)=>n+g.photo_count,0),archived:gs.filter(g=>g.archived_at).length}});
  }
  if(path==='/api/projects'&&req.method==='GET'){
   const result=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{or:[{property:'Booking status',select:{equals:'Confirmed'}},{property:'Booking status',select:{equals:'Rescheduled'}}]},page_size:50,sorts:[{timestamp:'last_edited_time',direction:'descending'}]},true);
@@ -343,7 +345,7 @@ async function adminRoute(req,env,s,path){
  }
  if(path==='/api/galleries'&&req.method==='POST'){
   const data=await readJson(req);let p,test=0;
-  if(data.test===true){test=1;const addr=email(env.PORTAL_TEST_EMAIL);if(!validEmail(addr))fail(503,'Set the test recipient first.');p={id:null,client_email:addr,client_name:'Test client',title:'TEST — Client gallery'}}
+  if(data.test===true){if(!testEnabled(env))fail(403,'Test gallery creation is disabled in production.');test=1;const addr=email(env.PORTAL_TEST_EMAIL);if(!validEmail(addr))fail(503,'Set the test recipient first.');p={id:null,client_email:addr,client_name:'Test client',title:'TEST — Client gallery'}}
   else{if(!validId(data.project_id))fail(400,'Choose a valid Notion project.');p=projectInfo(await notion(env,'pages/'+data.project_id));if(!p||!['Confirmed','Rescheduled'].includes(p.booking))fail(400,'Select a confirmed project.');}
   const exists=p.id&&await first(env,'SELECT id FROM galleries WHERE project_id=?',p.id);if(exists)return json({id:exists.id});
   const id=uuid();await run(env,'INSERT INTO galleries(id,project_id,client_email,client_name,title,test,created_at) VALUES(?,?,?,?,?,?,?)',id,p.id,p.client_email,p.client_name,p.title,test,Date.now());return json({id},201);
@@ -351,9 +353,10 @@ async function adminRoute(req,env,s,path){
  const m=path.match(/^\/api\/galleries\/([a-f0-9-]{36})(?:\/(.*))?$/i);if(!m||!validId(m[1]))fail(404,'Not found.');
  const g=await first(env,'SELECT * FROM galleries WHERE id=?',m[1]);if(!g)fail(404,'Gallery not found.');
  const sub=m[2]||'';
- if(!sub&&req.method==='GET'){const ps=await all(env,'SELECT id,filename,original_size,web_size,(SELECT COUNT(*) FROM favorites f WHERE f.photo_id=p.id) AS favorite FROM photos p WHERE gallery_id=? ORDER BY created_at,id',g.id);return json({gallery:adminView(g,ps.reduce((n,p)=>n+p.original_size+p.web_size,0),ps.length),photos:ps,link:galleryUrl(g)})}
+ if(!sub&&req.method==='GET'){const ps=await all(env,'SELECT id,filename,original_size,web_size,(SELECT COUNT(*) FROM favorites f WHERE f.photo_id=p.id) AS favorite FROM photos p WHERE gallery_id=? ORDER BY created_at,id',g.id);return json({gallery:adminView(env,g,ps.reduce((n,p)=>n+p.original_size+p.web_size,0),ps.length),photos:ps,link:galleryUrl(g)})}
  if(sub==='delete'&&req.method==='POST')return permanentlyDelete(env,g,await readJson(req));
  if(g.deleting_at)fail(409,'Deletion is in progress. Retry permanent deletion.');
+ if(g.test&&!testEnabled(env)&&req.method!=='GET'&&!['archive','revoke'].includes(sub))fail(409,'This retired test gallery cannot be reactivated. Archive or delete it instead.');
  if(sub==='archive'&&req.method==='POST'){
   await run(env,'UPDATE galleries SET archived_at=COALESCE(archived_at,?),verified_at=NULL WHERE id=? AND deleting_at IS NULL',Date.now(),g.id);
   return json({ok:true});
@@ -430,7 +433,7 @@ export default {async fetch(req,env){
   if(path==='/api/session'&&req.method==='GET'){
    if(role!=='admin')return json({signed_in:!!s,role});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
-   return json({signed_in:!!s,role,gallery_management:'v1',pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+   return json({signed_in:!!s,role,gallery_management:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }
   if(!s)fail(401,'Sign in to continue.');
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);
