@@ -392,16 +392,21 @@ async function prepRoute(req,env,s,path){
  }
  fail(404,'Not found.');
 }
+// Only invite clients after SignWell completion has been reconciled to Notion.
+function preparationInviteReady(p,now){
+ const props=p?.properties||{};
+ return canPrepare(p,now)&&p.contract==='Signed'&&!!rt(props['Contract document ID']).trim()&&Number.isFinite(Date.parse(props['Contract signed']?.date?.start))&&!/^REVIEW REQUIRED/i.test(rt(props['Contract automation note']));
+}
 async function preparationJob(env,now){
  const since=Date.parse(env.PORTAL_PREPARATION_LIVE_FROM||'');
  if(!Number.isFinite(since)||env.PORTAL_DELIVERY_ENABLED!=='yes'||!env.NOTION_TOKEN)return;
- const result=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{and:[confirmedFilter,{timestamp:'created_time',created_time:{on_or_after:new Date(since).toISOString()}},{property:'Shoot date',date:{after:new Date(now).toISOString()}},{property:'Preparation sent',date:{is_empty:true}},{or:[{property:'Payment status',select:{equals:'Deposit paid'}},{property:'Payment status',select:{equals:'Paid in full'}},{property:'Payment status',select:{equals:'Not requested'}}]}]},page_size:30,sorts:[{timestamp:'created_time',direction:'ascending'}]});
+ const result=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{and:[confirmedFilter,{property:'Contract status',select:{equals:'Signed'}},{property:'Contract signed',date:{is_not_empty:true}},{property:'Contract document ID',rich_text:{is_not_empty:true}},{timestamp:'created_time',created_time:{on_or_after:new Date(since).toISOString()}},{property:'Shoot date',date:{after:new Date(now).toISOString()}},{property:'Preparation sent',date:{is_empty:true}},{or:[{property:'Payment status',select:{equals:'Deposit paid'}},{property:'Payment status',select:{equals:'Paid in full'}},{property:'Payment status',select:{equals:'Not requested'}}]}]},page_size:30,sorts:[{timestamp:'created_time',direction:'ascending'}]});
  let processed=0;
  for(const row of result.results){
-  const p=projectInfo(row);if(!canPrepare(p,now)||!Number.isFinite(Date.parse(row.created_time))||Date.parse(row.created_time)<since||p.properties['Preparation sent']?.date?.start)continue;
+  const p=projectInfo(row);if(!preparationInviteReady(p,now)||!Number.isFinite(Date.parse(row.created_time))||Date.parse(row.created_time)<since||p.properties['Preparation sent']?.date?.start)continue;
   if(processed++>=3)break;
   try{
-   const g=guideFor(p),body='Thank you for booking with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us plan; final pricing, location, usage and contract terms will be agreed separately. '+(isComplimentary(p.properties)?'Your complimentary booking discount has already been applied. No deposit is due.':discountEditable(p)?'If you received a standard discount code, enter it in the portal before contract approval. Your existing deposit remains unchanged.':'If you have questions about pricing or discounts, please contact the studio.')+'\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
+   const g=guideFor(p),body='Thank you for completing your agreement with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us prepare for the agreed session. '+(isComplimentary(p.properties)?'Your complimentary booking discount has already been applied. No deposit is due.':'If you have questions about your agreement, please contact the studio.')+'\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
    await run(env,'INSERT OR IGNORE INTO preparation_mail(project_id,claimed_at,client_email,payload) VALUES(?,?,?,?)',p.id,now,p.client_email,body);
    const item=await first(env,'SELECT * FROM preparation_mail WHERE project_id=?',p.id);
    if(!item||item.client_email!==p.client_email)continue;
