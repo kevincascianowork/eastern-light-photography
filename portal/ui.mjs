@@ -185,6 +185,9 @@ summary::-webkit-details-marker{display:none}
 .photo-name{font-size:12px;overflow-wrap:anywhere;line-height:1.4;margin:0 0 7px;color:var(--muted)}
 .photo .actions{gap:14px}
 .photo .actions button,.photo .button,.photo .actions a{font-size:12px;min-height:32px;padding:4px 0;background:none;border:none;color:var(--ink);font-weight:500;text-decoration:underline;text-underline-offset:3px}
+.photo .actions a.photo-download{min-height:42px;padding:10px 16px;background:var(--ink);color:var(--paper);border:1px solid var(--ink);font-weight:600;text-decoration:none}
+.photo .actions a.photo-download:hover{background:#414739}
+.download-group summary.button::after{color:inherit}
 .photo .actions [aria-pressed=true]{font-weight:700;color:#37543b}
 .photo .actions button.danger{color:var(--error)}
 .photo .actions button:hover,.photo .actions a:hover{color:var(--muted)}
@@ -385,14 +388,11 @@ function clientDetails(details,expanded){
    stats(stat('Final price',money(details.total)),stat('Total received',money(details.received)),stat('Balance due',balance)),
    links.length?el('div',{class:'actions'},links):null))
 }
-function downloadControls(root,count){
- const parts=Math.ceil(count/40);if(!parts)return null;
- const groups=['original','web'].map(type=>{
-  const name=type==='original'?'Full resolution':'Web resolution';
-  if(parts===1)return link('Download '+name.toLowerCase(),root+'/download/'+type+'/1','button '+(type==='web'?'secondary':''));
-  return el('details',{class:'download-group'},el('summary',{},name+' · '+parts+' parts'),el('div',{class:'actions'},Array.from({length:parts},(_,i)=>link('Part '+(i+1),root+'/download/'+type+'/'+(i+1),'button secondary'))))
- });
- return el('div',{class:'downloads'},groups)
+function downloadControls(root,photos){
+ const count=photos.length,parts=Math.ceil(count/40);if(!parts)return null;
+ if(count===1)return el('div',{class:'downloads'},link('Download full resolution',root+'/photos/'+photos[0].id+'/original','button'));
+ if(parts===1)return el('div',{class:'downloads'},link('Download all photographs',root+'/download/original/1','button'));
+ return el('div',{class:'downloads'},el('details',{class:'download-group'},el('summary',{class:'button'},'Download all photographs'),el('p',{class:'muted'},'Full-resolution photographs are split into '+parts+' ZIP files. Download each part.'),el('div',{class:'actions'},Array.from({length:parts},(_,i)=>link('Download part '+(i+1),root+'/download/original/'+(i+1),'button')))));
 }
 async function clientGallery(id){
  setGallery(id);current=id;
@@ -424,12 +424,12 @@ async function clientGallery(id){
    fav.disabled=true;try{await api('/galleries/'+g.id+'/photos/'+p.id+'/favorite','POST',{favorite:!entry.selected});entry.selected=!entry.selected;fav.textContent=entry.selected?'Selected':'Favorite';fav.setAttribute('aria-pressed',String(entry.selected));refresh()}catch(e){alert(e.message)}finally{fav.disabled=false}
   },'text-button');
   fav.setAttribute('aria-pressed',String(entry.selected));
-  entry.tile=el('article',{class:'photo'},photoPreview(web,p.filename),el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),el('div',{class:'actions'},link('Full res',orig,'button secondary'),link('Web',web+'?download=1','button secondary'),fav)));
+  entry.tile=el('article',{class:'photo'},photoPreview(web,p.filename),el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),el('div',{class:'actions'},photos.length>1?link('Download',orig,'button photo-download'):null,fav)));
   entries.push(entry);list.append(entry.tile)
  }
  const gallery=el('section',{},el('div',{class:'toolbar gallery-head'},el('div',{},el('h2',{},'Your photographs'),visible),photos.length?filter:null),photos.length?list:empty('No photographs yet.','This gallery does not contain any images.'),noFavorites);
  refresh();
- clear(head,frame(el('section',{class:'delivery-band'},el('div',{},pill('Available'),el('p',{},'Access through '+day(g.expires_at)),el('p',{class:'muted'},'Download your files and keep a personal backup.')),downloadControls(root,photos.length)),
+ clear(head,frame(el('section',{class:'delivery-band'},el('div',{},pill('Available'),el('p',{},'Access through '+day(g.expires_at)),el('p',{class:'muted'},'Download your full-resolution photographs and keep a personal backup.')),downloadControls(root,photos)),
   clientDetails(details,false),gallery))
 }
 const bytes=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n+' B'};
