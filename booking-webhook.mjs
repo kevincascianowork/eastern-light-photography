@@ -1,3 +1,4 @@
+import {discountTerms} from './discount-terms.mjs';
 import {agreementPDF,AGREEMENT_VERSION} from './agreement.mjs';
 const DS='426985ec-6c41-81a6-906a-000b5934bc6c';
 const types={headshots:['Individual headshots','Portraits & Headshots'],'personal-branding':['Personal branding','Portraits & Headshots'],'residential-listing':['Residential listing photography','Architecture & Real Estate'],'larger-residential':['Larger residential properties','Architecture & Real Estate'],'event-coverage':['Event coverage','Events'],'commercial-half-day':['Half-day production','Commercial Photography'],consultation:['Project consultation','Other'],'internal-contract-test':['INTERNAL CONTRACT TEST — Headshots','Portraits & Headshots'],'internal-payment-test-8f29':['INTERNAL PAYMENT TEST — not a real session','Other']};
@@ -139,13 +140,14 @@ function fingerprint(d){return JSON.stringify([d.name,d.email,d.service,d.start,
 const TERMS_FIELDS={'Location':'location','Scope of work':'scope','Deliverables':'deliverables','Usage license':'usage_license','Licensing restrictions':'license_restrictions','Delivery timeframe':'delivery_timeframe','Special agreements':'special_agreements'};
 const APPROVED='Approved for contract distribution',APPROVAL_HASH='Contract approval fingerprint',APPROVAL_DATE='Contract approval date';
 function finalContractData(p){
- const price=p['Final project price']?.number,d=contractData(p,price);
+ const price=p['Final project price']?.number,d=contractData(p,price),offer=discountTerms(p);
+ if(!offer.valid)return null;
  if(!d||!Number.isFinite(price)||(isRealSigningTest(p)?price!==0:price<=0)||price<d.received||Math.round(price*100)!==price*100&&Math.abs(Math.round(price*100)-price*100)>1e-7)return null;
  const terms={};for(const [property,key] of Object.entries(TERMS_FIELDS)){const v=swText(p,property).trim();if(!v||v.length>1500)return null;terms[key]=v;}
- return {...d,quote:price,terms};
+ return {...d,quote:price,terms,...(offer.discount?{discount:offer.discount}:{})};
 }
 async function finalFingerprint(d){
- const data=JSON.stringify([AGREEMENT_VERSION,d.uid,d.name,d.email,d.service,new Date(d.start).toISOString(),new Date(d.end).toISOString(),d.quote,d.deposit,d.received,d.terms]);
+ const data=JSON.stringify([AGREEMENT_VERSION,d.uid,d.name,d.email,d.service,new Date(d.start).toISOString(),new Date(d.end).toISOString(),d.quote,d.deposit,d.received,d.terms,...(d.discount?[d.discount]:[])]);
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data));
  return 'v3:'+Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
 }
@@ -154,7 +156,7 @@ async function approvalGate(env,row,d,now){
  const p=row.properties,note=swText(p,'Contract automation note'),approved=p[APPROVED]?.checkbox===true;
  const snapshot=d?await finalFingerprint(d):'';
  const existing=swText(p,APPROVAL_HASH);
- if(!d){const msg=approvalNote('Complete final price, location, scope, deliverables, usage license, restrictions, delivery timeframe and special agreements (enter None if applicable).');if(note!==msg||approved||existing)await patchContract(env,row,{'Contract automation note':rt(msg),[APPROVED]:{checkbox:false},[APPROVAL_HASH]:{rich_text:[]},[APPROVAL_DATE]:{date:null}});return false;}
+ if(!d){const msg=approvalNote(!discountTerms(p).valid?'A discount is pending or its price breakdown is inconsistent. Resolve it in the studio discount-code manager before approving.':'Complete final price, location, scope, deliverables, usage license, restrictions, delivery timeframe and special agreements (enter None if applicable).');if(note!==msg||approved||existing)await patchContract(env,row,{'Contract automation note':rt(msg),[APPROVED]:{checkbox:false},[APPROVAL_HASH]:{rich_text:[]},[APPROVAL_DATE]:{date:null}});return false;}
  if(snapshot!==existing||!approved){
   const msg=approvalNote(snapshot!==existing&&approved?'Terms changed or were not staged. Review the updated terms and check the approval box again.':'Final terms staged. Review them and check Approved for contract distribution.');
   if(snapshot!==existing||note!==msg||approved&&snapshot!==existing||p[APPROVAL_DATE]?.date)await patchContract(env,row,{'Contract automation note':rt(msg),[APPROVED]:{checkbox:false},[APPROVAL_HASH]:rt(snapshot),[APPROVAL_DATE]:{date:null}});
