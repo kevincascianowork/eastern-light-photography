@@ -31,7 +31,7 @@ test('cross-client and cross-role access rejected; paid gallery downloads',async
  const fav=await req(f,CLIENT,'/api/galleries/'+f.gid+'/photos/'+f.pid+'/favorite',client,'POST',{favorite:true});assert.equal(fav.status,200);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM favorites').get().n,1);
  f.db.prepare('UPDATE galleries SET state=? WHERE id=?').run('ready',f.gid);assert.equal((await req(f,CLIENT,url,client)).status,403);
  f.db.prepare('UPDATE galleries SET state=?,expires_at=? WHERE id=?').run('released',Date.now()-1,f.gid);assert.equal((await req(f,CLIENT,url,client)).status,403);f.db.close()});
-test('OTP delivered only to eligible email, challenge single use, session scoped',async()=>{const f=fixture();let sent=[];const prior=globalThis.fetch;globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');sent.push(JSON.parse(opts.body));return new Response('{}',{status:200})};
+test('OTP delivered only to eligible email, challenge single use, session scoped',async()=>{const f=fixture();let sent=[];const prior=globalThis.fetch;globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');sent.push(JSON.parse(opts.body));return Response.json({id:'mock-delivery'})};
  try{
  const bad=await (await req(f,CLIENT,'/api/sign-in',null,'POST',{email:'stranger@example.com'})).json();assert.ok(bad.challenge);assert.equal(sent.length,0);
  const {challenge}=await(await req(f,CLIENT,'/api/sign-in',null,'POST',{email:ADDR})).json();assert.equal(sent[0].to[0],ADDR);const code=sent[0].text.match(/Your sign-in code: (\d{6})/)[1];
@@ -42,7 +42,7 @@ test('OTP delivered only to eligible email, challenge single use, session scoped
  assert.equal((await req(f,ADMIN,'/api/galleries',active)).status,401);
  await req(f,CLIENT,'/api/sign-out',active,'POST',{});assert.equal((await req(f,CLIENT,'/api/galleries',active)).status,401);
  }finally{globalThis.fetch=prior;f.db.close()}});
-test('test delivery is isolated, emails only test address and releases once',async()=>{const f=fixture(),owner=await f.session(OWNER,'admin');let sent=[];const prev=globalThis.fetch;globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');sent.push(JSON.parse(opts.body));return new Response('{}',{status:200})};
+test('test delivery is isolated, emails only test address and releases once',async()=>{const f=fixture(),owner=await f.session(OWNER,'admin');let sent=[];const prev=globalThis.fetch;globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');sent.push(JSON.parse(opts.body));return new Response(JSON.stringify({id:'test-email-ack'}),{status:200})};
  try{let r=await req(f,ADMIN,'/api/galleries',owner,'POST',{test:true});assert.equal(r.status,201);const {id}=await r.json();assert.equal(f.db.prepare('SELECT project_id FROM galleries WHERE id=?').get(id).project_id,null);
  assert.equal((await req(f,ADMIN,'/api/galleries/'+id+'/ready',owner,'POST',{})).status,400);
  f.db.prepare('UPDATE galleries SET state=?,notified_at=NULL,expires_at=NULL,released_at=NULL,verified_at=NULL WHERE id=?').run('draft',f.gid);
@@ -106,10 +106,10 @@ test('real project ready sync writes only gallery fields, leaves release blocked
   const file=new File([new Uint8Array([255,216,255,217])],'synthetic.jpg',{type:'image/jpeg'}),form=new FormData();form.set('original',file);form.set('web',file);form.set('original_crc','0');form.set('web_crc','0');
   const uploaded=await worker.fetch(new Request(ADMIN+'/api/galleries/'+id+'/upload',{method:'POST',headers:{Cookie:owner,Origin:ADMIN,'Content-Length':'500'},body:form}),f.env);assert.equal(uploaded.status,201);const photo=(await uploaded.json()).id;
   const ready=await req(f,ADMIN,'/api/galleries/'+id+'/ready',owner,'POST',{});assert.equal(ready.status,200);
-  assert.deepEqual(patches,[{properties:{'Gallery ready':{checkbox:true},Gallery:{url:CLIENT+'/?gallery='+id}}}]);
+  assert.deepEqual(patches[0],{properties:{'Gallery ready':{checkbox:true},'Digital-only delivery confirmed':{checkbox:true},Gallery:{url:CLIENT+'/?gallery='+id}}});assert.match(patches[1].properties['Gallery automation note'].rich_text[0].text.content,/Awaiting verified payment/);
   const g=f.db.prepare('SELECT * FROM galleries WHERE id=?').get(id);assert.equal(g.state,'ready');assert.equal(g.notified_at,null);assert.equal(g.verified_at,null);assert.ok(g.synced_at);
   assert.equal((await req(f,CLIENT,'/api/galleries/'+id+'/photos/'+photo+'/web',client)).status,403);
-  await req(f,ADMIN,'/api/galleries/'+id+'/recheck',owner,'POST',{});assert.equal(patches.length,1);
+  await req(f,ADMIN,'/api/galleries/'+id+'/recheck',owner,'POST',{});assert.equal(patches.length,2);
   await req(f,ADMIN,'/api/galleries/'+id+'/revoke',owner,'POST',{});assert.equal(f.db.prepare('SELECT state FROM galleries WHERE id=?').get(id).state,'revoked');
  }finally{globalThis.fetch=previous;f.db.close()}
 });
@@ -266,7 +266,7 @@ test('verified real gallery extension updates Notion expiry and does not send a 
  const row={id:project,parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:fields};
  const inv={livemode:true,id:'in_abc',customer_email:ADDR,currency:'usd',status:'paid',amount_paid:15000,total:15000,amount_remaining:0,amount_paid_out_of_band:0,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,metadata:{workflow:'lipc_balance_v1',notion_page_id:project,booking_uid:'booking-abc',balance_cents:'15000',base_cents:'5000',final_cents:'20000'}};
  f.env.NOTION_TOKEN='mock-token';f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.STRIPE_PORTAL_READ_KEY='rk_live_mock';
- globalThis.fetch=async(url,opts)=>{if(url.startsWith('https://api.notion.com/')){if(opts.method==='PATCH')patches.push(JSON.parse(opts.body));return Response.json(row)}
+ globalThis.fetch=async(url,opts)=>{if(url.startsWith('https://api.notion.com/')){if(opts.method==='PATCH'){const patch=JSON.parse(opts.body);patches.push(patch);Object.assign(row.properties,patch.properties)}return Response.json(row)}
   if(url.includes('/invoices/'))return Response.json(inv);
   if(url.includes('/invoice_payments?'))return Response.json({has_more:false,data:[{status:'paid',livemode:true,invoice:'in_abc',currency:'usd',amount_paid:15000,payment:{type:'payment_intent',payment_intent:'pi_abc'}}]});
   if(url.includes('/payment_intents/'))return Response.json({livemode:true,status:'succeeded',currency:'usd',amount_received:15000,latest_charge:{livemode:true,paid:true,status:'succeeded',captured:true,amount:15000,amount_refunded:refunded?15000:0,refunded,disputed:false}});
@@ -279,7 +279,7 @@ test('verified real gallery extension updates Notion expiry and does not send a 
   await req(f,ADMIN,p+'/archive',owner,'POST',{});refunded=true;await req(f,ADMIN,p+'/restore',owner,'POST',{});
   assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);
   assert.equal((await req(f,ADMIN,p+'/extend',owner,'POST',{days:10})).status,200);
-  assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);assert.equal(sent,0);assert.equal(patches.length,1);
+  assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);assert.equal(sent,0);assert.equal(patches.filter(p=>p.properties['Gallery expires']).length,1);assert.ok(patches.some(p=>p.properties['Gallery automation note']));
  }finally{globalThis.fetch=previous;f.db.close()}
 });
 
@@ -356,7 +356,7 @@ test('scheduled invitations wait for fully signed contracts, then send once and 
   assert.equal(url,'https://api.notion.com/v1/pages/'+row.id);patches.push(JSON.parse(opts.body).properties);return Response.json(row)
  };
  try{const tick=async()=>{let task;await worker.scheduled({cron:'5,20,35,50 * * * *'},f.env,{waitUntil(p){task=p}});await task};
- await tick();assert.equal(sent.length,0);row.properties['Contract status'].select.name='Sent';await tick();assert.equal(sent.length,0);row.properties['Contract status'].select.name='Signed';await tick();await tick();
+ await tick();assert.equal(sent.length,0);row.properties['Contract status'].select.name='Sent';await tick();assert.equal(sent.length,0);row.properties['Contract status'].select.name='Signed';await tick();assert.equal(sent.length,0);f.env.PORTAL_PREPARATION_STANDALONE='yes';await tick();await tick();
  assert.equal(sent.length,1);assert.equal(sent[0].payload.to[0],ADDR);assert.match(sent[0].payload.html,/LONG ISLAND PHOTO CO\./);assert.match(sent[0].payload.text,/\?prepare=/);assert.equal(sent[0].key,'portal-prep-'+row.id);assert.equal(patches.length,2);assert.deepEqual(Object.keys(patches[0]),['Preparation sent']);
  }finally{globalThis.fetch=previous;f.db.close()}
 });
@@ -507,7 +507,7 @@ test('gallery deletion succeeds during Notion outage; deferred cleanup retries o
  test('complimentary booking can verify a code without a gallery and receives accurate preparation instructions',async()=>{
  const f=fixture(),addr='complimentary-client@example.com',row=prepFixture(addr),p=row.properties,previous=globalThis.fetch;
  const txt=plain_text=>({rich_text:[{plain_text}]});Object.assign(p,{'Contract document ID':txt('signed-contract-fixture'),'Contract signed':{date:{start:new Date().toISOString()}},'Complimentary booking authorization':txt('cal-comp-v1:production-booking-abc'),'Complimentary approved on':{date:{start:new Date().toISOString()}},'Payment status':{select:{name:'Not requested'}},Deposit:{number:0},'Total received':{number:0},'Final project price':{number:0},'Price before discount':{number:200},'Discount amount':{number:200},'Discount code':txt('EXAMPLE100'),'Discount status':txt('Applied'),'Discount terms':txt('100% off agreed project total')});
- f.env.NOTION_TOKEN='mock';f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.PORTAL_PREPARATION_LIVE_FROM=new Date(Date.now()-60000).toISOString();const messages=[];
+ f.env.NOTION_TOKEN='mock';f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.PORTAL_PREPARATION_LIVE_FROM=new Date(Date.now()-60000).toISOString();f.env.PORTAL_PREPARATION_STANDALONE='yes';const messages=[];
  globalThis.fetch=async(url,opts)=>{if(url.includes('api.resend.com')){messages.push(JSON.parse(opts.body));return Response.json({id:'mock'})}if(url.endsWith('/query'))return Response.json({results:[row]});assert.equal(url,'https://api.notion.com/v1/pages/'+row.id);return Response.json(row)};
  try{const {challenge}=await(await req(f,CLIENT,'/api/sign-in',null,'POST',{email:addr})).json();const code=messages[0].text.match(/Your sign-in code: (\d{6})/)[1];assert.equal((await req(f,CLIENT,'/api/verify',null,'POST',{challenge,code})).status,200);
  let task;await worker.scheduled({cron:'5,20,35,50 * * * *'},f.env,{waitUntil(p){task=p}});await task;assert.match(messages[1].text,/complimentary booking discount has already been applied/);assert.doesNotMatch(messages[1].text,/enter it in the portal/);

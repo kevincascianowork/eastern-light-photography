@@ -245,26 +245,36 @@ async function syncReady(env,g){
  const info=await getProject(env,g);
  const existing=info.properties.Gallery?.url;
  if(existing&&existing!==galleryUrl(g))fail(409,'Existing gallery link differs; review Notion before continuing.');
- await notion(env,'pages/'+g.project_id,'PATCH',{properties:{'Gallery ready':{checkbox:true},Gallery:{url:galleryUrl(g)}}});
+ await notion(env,'pages/'+g.project_id,'PATCH',{properties:{'Gallery ready':{checkbox:true},'Digital-only delivery confirmed':{checkbox:true},Gallery:{url:galleryUrl(g)},...(info.contract==='Signed'&&['Booked','Shot'].includes(info.properties.Stage?.select?.name)?{Stage:{select:{name:'Editing'}}}:{})}});
  await run(env,'UPDATE galleries SET synced_at=? WHERE id=?',Date.now(),g.id);
+}
+async function galleryDiagnostic(env,g,message){
+ if(g.test)return;
+ try{
+  const info=await getProject(env,g);
+  if(info.properties.Gallery?.url!==galleryUrl(g)||rt(info.properties['Gallery automation note'])===message)return;
+  await notion(env,'pages/'+g.project_id,'PATCH',{properties:{'Gallery automation note':richText(message)}});
+ }catch{console.warn('Gallery diagnostic sync pending')}
 }
 async function advance(env,g,now=Date.now()){
  if(!g)return;
  g=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
  if(!g||g.archived_at||g.deleting_at||(g.test&&!testEnabled(env))||!['ready','released'].includes(g.state))return;
  await run(env,'UPDATE galleries SET checked_at=? WHERE id=?',now,g.id);
- if(g.access_override==='hold'||(g.expires_at&&g.expires_at<=now))return;
+ if(g.access_override==='hold'||(g.expires_at&&g.expires_at<=now)){await galleryDiagnostic(env,g,g.access_override==='hold'?'Access manually held.':'Gallery access expired.');return;}
  if(g.access_override!=='release'&&g.state==='ready'&&!g.test&&!g.synced_at){try{await syncReady(env,g)}catch{await run(env,"UPDATE galleries SET note='Notion sync failed. Review connection.' WHERE id=?",g.id);return}}
  let ok=false;
- try{ok=await (g.access_override==='release'?checkManualRelease(env,g):checkPayment(env,g))}catch{await run(env,"UPDATE galleries SET verified_at=NULL,note='Payment verification unavailable.' WHERE id=?",g.id);return}
- if(!ok){await run(env,"UPDATE galleries SET verified_at=NULL,note='Awaiting verified payment or delivery activation.' WHERE id=?",g.id);return}
+ try{ok=await (g.access_override==='release'?checkManualRelease(env,g):checkPayment(env,g))}catch{await run(env,"UPDATE galleries SET verified_at=NULL,note='Payment verification unavailable.' WHERE id=?",g.id);await galleryDiagnostic(env,g,'REVIEW REQUIRED: payment verification unavailable. Check payment & delivery.');return}
+ if(!ok){const message='Awaiting verified payment, signed agreement or live delivery activation. Check payment & delivery in studio portal.';await run(env,'UPDATE galleries SET verified_at=NULL,note=? WHERE id=?',message,g.id);await galleryDiagnostic(env,g,message);return}
  await run(env,"UPDATE galleries SET state='released',released_at=COALESCE(released_at,?),expires_at=COALESCE(expires_at,?),verified_at=?,note='' WHERE id=? AND state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL AND access_override=? AND COALESCE(access_override_at,0)=?",now,now+90*DAY,now,g.id,g.access_override,g.access_override_at||0);
  const fresh=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
  if(!fresh||!available(fresh,now))return;
  if(!fresh.notified_at){
-  try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Your photographs are ready | Long Island Photo Co.','Your photographs are ready.','Your gallery is now available. Sign in to view and download your images. Your current access deadline is '+new Date(fresh.expires_at).toLocaleDateString('en-US',{timeZone:'America/New_York',dateStyle:'long'})+'.',galleryUrl(fresh),'portal-delivery-'+fresh.id);
+  if(fresh.released_at&&now-fresh.released_at>23*HOUR){const note='REVIEW REQUIRED: delivery email outcome unknown; inspect Resend before retrying.';await run(env,'UPDATE galleries SET note=? WHERE id=?',note,fresh.id);await galleryDiagnostic(env,fresh,note);return;}
+  try{const receipt=await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Your photographs are ready | Long Island Photo Co.','Your photographs are ready.','Your gallery is now available. Sign in to view and download your images. Your current access deadline is '+new Date(fresh.expires_at).toLocaleDateString('en-US',{timeZone:'America/New_York',dateStyle:'long'})+'.',galleryUrl(fresh),'portal-delivery-'+fresh.id);
+   if(!receipt)throw Error('Delivery email acknowledgement missing');
    await run(env,'UPDATE galleries SET notified_at=? WHERE id=?',now,fresh.id);
-  }catch{await run(env,"UPDATE galleries SET note='Delivery email failed. Will retry.' WHERE id=?",fresh.id)}
+  }catch{await run(env,"UPDATE galleries SET note='Delivery email failed. Will retry.' WHERE id=?",fresh.id);await galleryDiagnostic(env,fresh,'Delivery email failed; safe automatic retry pending.')}
  }
  const sent=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
  if(sent&&!sent.test&&sent.notified_at&&!sent.delivered_synced_at&&available(sent,now)){
@@ -272,9 +282,9 @@ async function advance(env,g,now=Date.now()){
    const info=await getProject(env,sent);
    if(info.properties.Gallery?.url!==galleryUrl(sent))throw Error('Gallery URL changed');
    const stage=info.properties.Stage?.select?.name;
-   await notion(env,'pages/'+sent.project_id,'PATCH',{properties:{'Gallery delivered on':{date:{start:new Date(sent.notified_at).toISOString()}},'Gallery expires':{date:{start:new Date(sent.expires_at).toISOString()}},'Archive until':{date:{start:new Date(retentionUntil(sent)).toISOString()}},...(['Shot','Editing'].includes(stage)?{Stage:{select:{name:'Delivered'}}}:{})}});
+   await notion(env,'pages/'+sent.project_id,'PATCH',{properties:{'Gallery delivered on':{date:{start:new Date(sent.notified_at).toISOString()}},'Gallery expires':{date:{start:new Date(sent.expires_at).toISOString()}},'Archive until':{date:{start:new Date(retentionUntil(sent)).toISOString()}},'Gallery automation note':richText('Delivery email accepted; gallery released.'),...(['Shot','Editing'].includes(stage)?{Stage:{select:{name:'Delivered'}}}:{})}});
    await run(env,'UPDATE galleries SET delivered_synced_at=? WHERE id=? AND expires_at=?',now,sent.id,sent.expires_at);
-  }catch{await run(env,"UPDATE galleries SET note='Delivery email sent; Notion delivery-date sync pending.' WHERE id=?",sent.id)}
+  }catch{await run(env,"UPDATE galleries SET note='Delivery email sent; Notion delivery-date sync pending.' WHERE id=?",sent.id);await galleryDiagnostic(env,sent,'Delivery email accepted; Notion delivery-date sync pending.')}
  }
  if(sent&&available(sent,now)&&sent.notified_at&&!sent.reminder_at&&sent.expires_at-now<=7*DAY){
   try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Gallery access ends soon | Long Island Photo Co.','A reminder to download your photographs.','Your gallery access ends within seven days. Please download your files and keep a personal backup.',galleryUrl(sent),'portal-expiry-'+sent.id+'-'+sent.expires_at);await run(env,'UPDATE galleries SET reminder_at=? WHERE id=? AND expires_at=?',now,sent.id,sent.expires_at)}catch{}
@@ -426,6 +436,7 @@ async function preparationJob(env,now){
   const p=projectInfo(row);if(!preparationInviteReady(p,now)||!Number.isFinite(Date.parse(row.created_time))||Date.parse(row.created_time)<since||p.properties['Preparation sent']?.date?.start)continue;
   if(processed++>=3)break;
   try{
+   if(env.PORTAL_PREPARATION_STANDALONE!=='yes'&&!(await first(env,'SELECT sent_at FROM preparation_mail WHERE project_id=?',p.id))?.sent_at)continue;
    const g=guideFor(p),body='Thank you for completing your agreement with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us prepare for the agreed session. '+(isComplimentary(p.properties)?'Your complimentary booking discount has already been applied. No deposit is due.':'If you have questions about your agreement, please contact the studio.')+'\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
    await run(env,'INSERT OR IGNORE INTO preparation_mail(project_id,claimed_at,client_email,payload) VALUES(?,?,?,?)',p.id,now,p.client_email,body);
    const item=await first(env,'SELECT * FROM preparation_mail WHERE project_id=?',p.id);

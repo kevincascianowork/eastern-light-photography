@@ -95,8 +95,8 @@ test('studio detail keeps archive, restore, extend and deletion gates available;
 test('client gallery prioritizes photographs, downloads and favorites without changing API paths',async()=>{
  const f=fixture('client');await f.views.clientHome();assert.ok(f.main.find(n=>n.className==='gallery-card'));
  await f.views.clientGallery('active');assert.ok(f.main.find(n=>n.textContent==='Your photographs'));
- assert.equal(linkNamed(f.main,'Download full resolution').attrs.href,'/api/galleries/active/download/original/1');
- assert.equal(linkNamed(f.main,'Download web resolution').attrs.href,'/api/galleries/active/download/web/1');
+ assert.equal(linkNamed(f.main,'Download all photographs').attrs.href,'/api/galleries/active/download/original/1');
+ assert.ok(!linkNamed(f.main,'Download web resolution'));assert.ok(linkNamed(f.main,'Download'));
  assert.ok(linkNamed(f.main,'View signed agreement'));assert.ok(linkNamed(f.main,'View Stripe invoice'));
  const tiles=()=>f.main.all(n=>n.tag==='article'&&n.className.includes('photo'));
  assert.equal(tiles().length,2);
