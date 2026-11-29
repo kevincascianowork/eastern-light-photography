@@ -186,6 +186,12 @@ export function verifiedCharge(invoice,pi){
  ch?.livemode===true&&ch.paid===true&&ch.status==='succeeded'&&ch.captured===true&&ch.amount===invoice.amount_paid&&ch.amount_refunded===0&&ch.refunded===false&&ch.disputed===false;
 }
 async function getProject(env,g){const r=await notion(env,'pages/'+g.project_id);const info=projectInfo(r);if(!info||info.client_email!==g.client_email)fail(409,'Project identity changed or unavailable.');return info}
+async function checkManualRelease(env,g){
+ if(g.test)return testEnabled(env)&&g.client_email===email(env.PORTAL_TEST_EMAIL);
+ if(env.PORTAL_DELIVERY_ENABLED!=='yes')return false;
+ const info=await getProject(env,g);
+ return info.contract==='Signed'&&['Confirmed','Rescheduled'].includes(info.booking)&&info.properties.Stage?.select?.name!=='Closed'&&info.properties['Digital-only delivery confirmed']?.checkbox===true&&info.properties.Gallery?.url===galleryUrl(g);
+}
 async function checkPayment(env,g){
  if(g.test)return testEnabled(env)&&validEmail(email(env.PORTAL_TEST_EMAIL))&&g.client_email===email(env.PORTAL_TEST_EMAIL);
  if(env.PORTAL_DELIVERY_ENABLED!=='yes')return false;
@@ -210,7 +216,7 @@ async function checkPayment(env,g){
  return verifiedCharge(invoice,await pr.json());
 }
 const galleryUrl=g=>'https://'+CLIENT+'/?gallery='+g.id;
-export function available(g,now=Date.now()){return !g.archived_at&&!g.deleting_at&&g.state==='released'&&g.expires_at>now&&g.verified_at>now-60*60000}
+export function available(g,now=Date.now()){return !g.archived_at&&!g.deleting_at&&g.access_override!=='hold'&&g.state==='released'&&g.expires_at>now&&g.verified_at>now-60*60000}
 async function syncReady(env,g){
  if(g.test)return;
  const info=await getProject(env,g);
@@ -224,12 +230,12 @@ async function advance(env,g,now=Date.now()){
  g=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
  if(!g||g.archived_at||g.deleting_at||(g.test&&!testEnabled(env))||!['ready','released'].includes(g.state))return;
  await run(env,'UPDATE galleries SET checked_at=? WHERE id=?',now,g.id);
- if(g.expires_at&&g.expires_at<=now)return;
+ if(g.access_override==='hold'||(g.expires_at&&g.expires_at<=now))return;
  if(g.state==='ready'&&!g.test&&!g.synced_at){try{await syncReady(env,g)}catch{await run(env,"UPDATE galleries SET note='Notion sync failed. Review connection.' WHERE id=?",g.id);return}}
  let ok=false;
- try{ok=await checkPayment(env,g)}catch{await run(env,"UPDATE galleries SET verified_at=NULL,note='Payment verification unavailable.' WHERE id=?",g.id);return}
+ try{ok=await (g.access_override==='release'?checkManualRelease(env,g):checkPayment(env,g))}catch{await run(env,"UPDATE galleries SET verified_at=NULL,note='Payment verification unavailable.' WHERE id=?",g.id);return}
  if(!ok){await run(env,"UPDATE galleries SET verified_at=NULL,note='Awaiting verified payment or delivery activation.' WHERE id=?",g.id);return}
- await run(env,"UPDATE galleries SET state='released',released_at=COALESCE(released_at,?),expires_at=COALESCE(expires_at,?),verified_at=?,note='' WHERE id=? AND state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL",now,now+90*DAY,now,g.id);
+ await run(env,"UPDATE galleries SET state='released',released_at=COALESCE(released_at,?),expires_at=COALESCE(expires_at,?),verified_at=?,note='' WHERE id=? AND state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL AND access_override=? AND COALESCE(access_override_at,0)=?",now,now+90*DAY,now,g.id,g.access_override,g.access_override_at||0);
  const fresh=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
  if(!fresh||!available(fresh,now))return;
  if(!fresh.notified_at){
@@ -550,7 +556,7 @@ const validFile=async(f,max)=>f&&typeof f.arrayBuffer==='function'&&f.size>=4&&f
 const crcValid=x=>typeof x==='string'&&/^\d{1,10}$/.test(x)&&Number(x)<=0xffffffff;
 const retentionUntil=g=>!g.test&&(g.released_at||g.notified_at)?Math.max(g.released_at||0,g.notified_at||0)+365*DAY:null;
 function adminView(env,g,storageBytes=0,photoCount=0){
- return {...view(g),available:available(g)&&(g.test?testEnabled(env):env.PORTAL_DELIVERY_ENABLED==='yes'),test_retired:!!g.test&&!testEnabled(env),client_email:g.client_email,project_id:g.project_id,photo_count:photoCount,storage_bytes:storageBytes,note:g.note,notified_at:g.notified_at,released_at:g.released_at,archived_at:g.archived_at,deleting_at:g.deleting_at,retention_until:retentionUntil(g)};
+ return {...view(g),available:available(g)&&(g.test?testEnabled(env):env.PORTAL_DELIVERY_ENABLED==='yes'),test_retired:!!g.test&&!testEnabled(env),client_email:g.client_email,project_id:g.project_id,photo_count:photoCount,storage_bytes:storageBytes,note:g.note,access_override:g.access_override,access_override_at:g.access_override_at,access_override_reason:g.access_override_reason,notified_at:g.notified_at,released_at:g.released_at,archived_at:g.archived_at,deleting_at:g.deleting_at,retention_until:retentionUntil(g)};
 }
 async function permanentlyDelete(env,g,data){
  if(data.confirm!=='DELETE'||data.backup_confirmed!==true)fail(400,'Type DELETE and confirm your independent backup.');
@@ -662,6 +668,21 @@ async function adminRoute(req,env,s,path){
   const marked=await run(env,"UPDATE galleries SET state='ready' WHERE id=? AND state='draft' AND (proof_state='off' OR (proof_state='submitted' AND proof_synced_at IS NOT NULL)) AND archived_at IS NULL AND deleting_at IS NULL",g.id);if(marked.meta.changes!==1)fail(409,'Gallery changed; refresh and try again.');
   const fresh=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);await advance(env,fresh);return json({ok:true});
  }
+ if(sub==='access-status'&&req.method==='POST'){
+  const data=await readJson(req),mode=data.mode,reason=clean(data.reason,500);
+  if(!['automatic','hold','release'].includes(mode)||!reason)fail(400,'Choose an access status and enter a reason.');
+  if(!['ready','released'].includes(g.state))fail(409,'Mark the gallery ready or restore access first.');
+  if(mode==='release'){
+   if(g.expires_at&&g.expires_at<=Date.now())fail(409,'Extend the expired gallery before releasing.');
+   if(!g.test&&!g.synced_at)fail(409,'Check payment and delivery to sync the gallery first.');
+   if(!await first(env,'SELECT id FROM photos WHERE gallery_id=? LIMIT 1',g.id))fail(409,'Upload final photographs first.');
+   if(!await checkManualRelease(env,g))fail(409,'Manual release requires a signed, confirmed project, matching gallery link, and live delivery enabled.');
+  }
+  const changed=await run(env,"UPDATE galleries SET access_override=?,access_override_at=?,access_override_by=?,access_override_reason=?,verified_at=NULL,note='' WHERE id=? AND state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL AND access_override=? AND COALESCE(access_override_at,0)=?",mode,Date.now(),s.email,reason,g.id,g.access_override,g.access_override_at||0);
+  if(changed.meta.changes!==1)fail(409,'Gallery changed; refresh and try again.');
+  if(mode!=='hold')await advance(env,g);
+  return json({ok:true});
+ }
  if(sub==='recheck'&&req.method==='POST'){await advance(env,g);return json({ok:true})}
  if(sub==='revoke'&&req.method==='POST'){await run(env,"UPDATE galleries SET revoked_from=CASE WHEN state!='revoked' THEN state ELSE revoked_from END,state='revoked',verified_at=NULL WHERE id=? AND archived_at IS NULL AND deleting_at IS NULL",g.id);return json({ok:true})}
  const remove=sub.match(/^photos\/([a-f0-9-]{36})\/remove$/i);
@@ -695,7 +716,7 @@ export default {async fetch(req,env){
   if(path==='/api/session'&&req.method==='GET'){
    if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1',discounts:'v1'});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
-   return json({signed_in:!!s,role,gallery_management:'v1',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+   return json({signed_in:!!s,role,gallery_management:'v2',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }
   if(!s)fail(401,'Sign in to continue.');
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);

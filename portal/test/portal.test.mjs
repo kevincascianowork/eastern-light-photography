@@ -9,7 +9,7 @@ const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longis
 const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
- const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql','0005_discount_codes.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
+ const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql','0005_discount_codes.sql','0006_access_override.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
  const env={DB:{async batch(stmts){db.exec('BEGIN');try{const results=[];for(const st of stmts)results.push(await st.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}},prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){for(const key of Array.isArray(k)?k:[k])bucket.delete(key)},async list({prefix}){const keys=[...bucket.keys()].filter(k=>k.startsWith(prefix));return {objects:keys.slice(0,1000).map(key=>({key})),truncated:keys.length>1000}}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,PORTAL_TEST_MODE:'yes',RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
  const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
@@ -437,4 +437,26 @@ test('discounts enforce ownership, limits, approval, immutable offer and correct
   assert.equal(c.properties['Final project price'].number,175);
   assert.equal((await all()).codes.find(x=>x.code==='SAVE25').uses,1);
  }finally{globalThis.fetch=previous;f.db.close()}
+});
+
+test('manual access override is admin-only, durable and reversible',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),p='/api/galleries/'+f.gid,download=p+'/photos/'+f.pid+'/web',route=p+'/access-status';
+ f.db.prepare('UPDATE galleries SET notified_at=?,verified_at=NULL,expires_at=? WHERE id=?').run(Date.now(),Date.now()+30*86400000,f.gid);
+ const change=(mode,reason='studio review')=>req(f,ADMIN,route,owner,'POST',{mode,reason});
+ try{
+  assert.equal((await req(f,ADMIN,route,client,'POST',{mode:'release',reason:'no'})).status,401);
+  assert.equal((await change('release','')).status,400);
+  assert.equal((await change('hold')).status,200);
+  await req(f,ADMIN,p+'/recheck',owner,'POST',{});
+  assert.equal((await req(f,CLIENT,download,client)).status,403);
+  assert.equal((await change('release')).status,200);
+  assert.equal((await req(f,CLIENT,download,client)).status,200);
+  const row=f.db.prepare('SELECT * FROM galleries WHERE id=?').get(f.gid);
+  assert.equal(row.access_override,'release');assert.equal(row.access_override_by,OWNER);assert.equal(row.access_override_reason,'studio review');
+  assert.equal((await req(f,CLIENT,download,await f.session(OTHER,'client'))).status,404);
+  assert.equal((await change('automatic')).status,200);
+  assert.equal(f.db.prepare('SELECT access_override FROM galleries WHERE id=?').get(f.gid).access_override,'automatic');
+  f.db.prepare('UPDATE galleries SET expires_at=? WHERE id=?').run(Date.now()-1,f.gid);
+  assert.equal((await change('release')).status,409);
+ }finally{f.db.close()}
 });
