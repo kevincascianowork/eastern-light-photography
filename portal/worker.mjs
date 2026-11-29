@@ -100,7 +100,7 @@ async function startAuth(req,env,role){
  const window=Math.floor(Date.now()/HOUR),key=await sha(role+'|'+addr);
  const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<8',key,window);
  if(gate.meta.changes!==1)fail(429,'Too many code requests. Try again after the next hour.');
- const allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' LIMIT 1",addr);
+ const allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL LIMIT 1",addr);
  if(!allowed)return json({challenge:id}); // Do not reveal whether a client exists.
  // Rejection sampling for unbiased 6 digit codes.
  let n;do{n=crypto.getRandomValues(new Uint32Array(1))[0]}while(n>=4294000000);
@@ -130,7 +130,7 @@ async function finishAuth(req,env,role){
  const attempt=await run(env,'UPDATE challenges SET attempts=attempts+1 WHERE id=? AND used=0 AND attempts<5',id);
  if(attempt.meta.changes!==1||!eq(c.digest,await hmac(env,id+'|'+role+'|'+c.email+'|'+code)))fail(400,'Invalid or expired code.');
  if(role==='admin'&&c.email!==email(env.PORTAL_ADMIN_EMAIL))fail(403,'Access denied.');
- if(role==='client'&&!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' LIMIT 1",c.email))fail(403,'Access denied.');
+ if(role==='client'&&!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL LIMIT 1",c.email))fail(403,'Access denied.');
  const used=await run(env,'UPDATE challenges SET used=1 WHERE id=? AND used=0 AND expires_at>?',id,Date.now());
  if(used.meta.changes!==1)fail(400,'Invalid or expired code.');
  let deviceCookie=null;
@@ -202,7 +202,7 @@ async function checkPayment(env,g){
  return verifiedCharge(invoice,await pr.json());
 }
 const galleryUrl=g=>'https://'+CLIENT+'/?gallery='+g.id;
-export function available(g,now=Date.now()){return g.state==='released'&&g.expires_at>now&&g.verified_at>now-60*60000}
+export function available(g,now=Date.now()){return !g.archived_at&&!g.deleting_at&&g.state==='released'&&g.expires_at>now&&g.verified_at>now-60*60000}
 async function syncReady(env,g){
  if(g.test)return;
  const info=await getProject(env,g);
@@ -212,33 +212,35 @@ async function syncReady(env,g){
  await run(env,'UPDATE galleries SET synced_at=? WHERE id=?',Date.now(),g.id);
 }
 async function advance(env,g,now=Date.now()){
- if(!['ready','released'].includes(g.state))return;
+ if(!g)return;
+ g=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
+ if(!g||g.archived_at||g.deleting_at||!['ready','released'].includes(g.state))return;
  await run(env,'UPDATE galleries SET checked_at=? WHERE id=?',now,g.id);
  if(g.expires_at&&g.expires_at<=now)return;
  if(g.state==='ready'&&!g.test&&!g.synced_at){try{await syncReady(env,g)}catch{await run(env,"UPDATE galleries SET note='Notion sync failed. Review connection.' WHERE id=?",g.id);return}}
  let ok=false;
  try{ok=await checkPayment(env,g)}catch{await run(env,"UPDATE galleries SET verified_at=NULL,note='Payment verification unavailable.' WHERE id=?",g.id);return}
  if(!ok){await run(env,"UPDATE galleries SET verified_at=NULL,note='Awaiting verified payment or delivery activation.' WHERE id=?",g.id);return}
- await run(env,"UPDATE galleries SET state='released',released_at=COALESCE(released_at,?),expires_at=COALESCE(expires_at,?),verified_at=?,note='' WHERE id=? AND state IN ('ready','released')",now,now+90*DAY,now,g.id);
+ await run(env,"UPDATE galleries SET state='released',released_at=COALESCE(released_at,?),expires_at=COALESCE(expires_at,?),verified_at=?,note='' WHERE id=? AND state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL",now,now+90*DAY,now,g.id);
  const fresh=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
  if(!fresh||!available(fresh,now))return;
  if(!fresh.notified_at){
-  try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Your photographs are ready | Long Island Photo Co.','Your photographs are ready.','Your gallery is now available. Sign in to view and download your images. Access is available for 90 days from release.',galleryUrl(fresh),'portal-delivery-'+fresh.id);
+  try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Your photographs are ready | Long Island Photo Co.','Your photographs are ready.','Your gallery is now available. Sign in to view and download your images. Your current access deadline is '+new Date(fresh.expires_at).toLocaleDateString('en-US',{timeZone:'America/New_York',dateStyle:'long'})+'.',galleryUrl(fresh),'portal-delivery-'+fresh.id);
    await run(env,'UPDATE galleries SET notified_at=? WHERE id=?',now,fresh.id);
   }catch{await run(env,"UPDATE galleries SET note='Delivery email failed. Will retry.' WHERE id=?",fresh.id)}
  }
  const sent=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);
- if(!sent.test&&sent.notified_at&&!sent.delivered_synced_at&&available(sent,now)){
+ if(sent&&!sent.test&&sent.notified_at&&!sent.delivered_synced_at&&available(sent,now)){
   try{
    const info=await getProject(env,sent);
    if(info.properties.Gallery?.url!==galleryUrl(sent))throw Error('Gallery URL changed');
    const stage=info.properties.Stage?.select?.name;
-   await notion(env,'pages/'+sent.project_id,'PATCH',{properties:{'Gallery delivered on':{date:{start:new Date(sent.notified_at).toISOString()}},'Gallery expires':{date:{start:new Date(sent.expires_at).toISOString()}},'Archive until':{date:{start:new Date(sent.released_at+365*DAY).toISOString()}},...(['Shot','Editing'].includes(stage)?{Stage:{select:{name:'Delivered'}}}:{})}});
-   await run(env,'UPDATE galleries SET delivered_synced_at=? WHERE id=?',now,sent.id);
+   await notion(env,'pages/'+sent.project_id,'PATCH',{properties:{'Gallery delivered on':{date:{start:new Date(sent.notified_at).toISOString()}},'Gallery expires':{date:{start:new Date(sent.expires_at).toISOString()}},'Archive until':{date:{start:new Date(retentionUntil(sent)).toISOString()}},...(['Shot','Editing'].includes(stage)?{Stage:{select:{name:'Delivered'}}}:{})}});
+   await run(env,'UPDATE galleries SET delivered_synced_at=? WHERE id=? AND expires_at=?',now,sent.id,sent.expires_at);
   }catch{await run(env,"UPDATE galleries SET note='Delivery email sent; Notion delivery-date sync pending.' WHERE id=?",sent.id)}
  }
- if(sent.notified_at&&!fresh.reminder_at&&fresh.expires_at-now<=7*DAY){
-  try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Gallery access ends soon | Long Island Photo Co.','A reminder to download your photographs.','Your gallery access ends within seven days. Please download your files and keep a personal backup.',galleryUrl(fresh),'portal-expiry-'+fresh.id);await run(env,'UPDATE galleries SET reminder_at=? WHERE id=?',now,fresh.id)}catch{}
+ if(sent&&available(sent,now)&&sent.notified_at&&!sent.reminder_at&&sent.expires_at-now<=7*DAY){
+  try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Gallery access ends soon | Long Island Photo Co.','A reminder to download your photographs.','Your gallery access ends within seven days. Please download your files and keep a personal backup.',galleryUrl(sent),'portal-expiry-'+sent.id+'-'+sent.expires_at);await run(env,'UPDATE galleries SET reminder_at=? WHERE id=? AND expires_at=?',now,sent.id,sent.expires_at)}catch{}
  }
 }
 async function job(env){
@@ -248,17 +250,17 @@ async function job(env){
  await run(env,'DELETE FROM auth_limits WHERE window<?',Math.floor(now/HOUR)-1);
  await run(env,'DELETE FROM trusted_admin_devices WHERE expires_at<=?',now);
  // Prioritize oldest verification across active galleries; no repeated notification after expiry.
- const gs=await all(env,"SELECT * FROM galleries WHERE state IN ('ready','released') AND (expires_at IS NULL OR expires_at>?) ORDER BY COALESCE(checked_at,0),created_at LIMIT 8",now);
+ const gs=await all(env,"SELECT * FROM galleries WHERE state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL AND (expires_at IS NULL OR expires_at>?) ORDER BY COALESCE(checked_at,0),created_at LIMIT 8",now);
  for(const g of gs)try{await advance(env,g,now)}catch{console.error('Portal gallery job failed')}
 }
 function view(g){return {id:g.id,title:g.title,client_name:g.client_name,state:g.state,available:available(g),expires_at:g.expires_at,test:!!g.test}}
 async function clientRoute(req,env,s,path){
  if(path==='/api/galleries'&&req.method==='GET'){
-  const gs=await all(env,"SELECT * FROM galleries WHERE client_email=? AND state!='revoked' ORDER BY created_at DESC",s.email);
+  const gs=await all(env,"SELECT * FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL ORDER BY created_at DESC",s.email);
   return json({galleries:gs.map(view)});
  }
  const m=path.match(/^\/api\/galleries\/([a-f0-9-]{36})(?:\/(.*))?$/i);if(!m||!validId(m[1]))fail(404,'Not found.');
- const g=await first(env,"SELECT * FROM galleries WHERE id=? AND client_email=? AND state!='revoked'",m[1],s.email);if(!g)fail(404,'Gallery not found.');
+ const g=await first(env,"SELECT * FROM galleries WHERE id=? AND client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL",m[1],s.email);if(!g)fail(404,'Gallery not found.');
  const sub=m[2]||'';
  if(g.test&&g.client_email!==email(env.PORTAL_TEST_EMAIL))fail(404,'Gallery not found.');
  if(!sub&&req.method==='GET'){
@@ -287,10 +289,53 @@ async function clientRoute(req,env,s,path){
 }
 const validFile=async(f,max)=>f&&typeof f.arrayBuffer==='function'&&f.size>=4&&f.size<=max&&f.type==='image/jpeg'&&((b)=>b[0]===255&&b[1]===216&&b[2]===255)(new Uint8Array(await f.slice(0,3).arrayBuffer()));
 const crcValid=x=>typeof x==='string'&&/^\d{1,10}$/.test(x)&&Number(x)<=0xffffffff;
+const retentionUntil=g=>!g.test&&(g.released_at||g.notified_at)?Math.max(g.released_at||0,g.notified_at||0)+365*DAY:null;
+function adminView(g,storageBytes=0,photoCount=0){
+ return {...view(g),client_email:g.client_email,project_id:g.project_id,photo_count:photoCount,storage_bytes:storageBytes,note:g.note,notified_at:g.notified_at,released_at:g.released_at,archived_at:g.archived_at,deleting_at:g.deleting_at,retention_until:retentionUntil(g)};
+}
+async function permanentlyDelete(env,g,data){
+ if(data.confirm!=='DELETE'||data.backup_confirmed!==true)fail(400,'Type DELETE and confirm your independent backup.');
+ if(!g.archived_at&&!g.deleting_at)fail(409,'Archive this gallery before deleting it.');
+ if(retentionUntil(g)>Date.now())fail(409,'Delivered client photos must be retained for at least 365 days after delivery.');
+ const locked=await run(env,'UPDATE galleries SET deleting_at=COALESCE(deleting_at,?),verified_at=NULL WHERE id=? AND archived_at IS NOT NULL',Date.now(),g.id);
+ if(locked.meta.changes!==1)fail(409,'Gallery changed. Refresh before retrying.');
+ try{
+  // Clear only this gallery's current Notion link. Preserve delivery history,
+  // financial fields, contract, and unrelated links.
+  if(!g.test){
+   const row=await notion(env,'pages/'+g.project_id,'GET',undefined,true);
+   if(row.id!==g.project_id||row.parent?.data_source_id?.toLowerCase()!==PROJECTS)fail(409,'Notion project identity changed.');
+   if(row.properties?.Gallery?.url===galleryUrl(g)){
+    await notion(env,'pages/'+g.project_id,'PATCH',{properties:{Gallery:{url:null},'Gallery ready':{checkbox:false}}},true);
+   }
+  }
+  const photos=await all(env,'SELECT original_key,web_key FROM photos WHERE gallery_id=?',g.id);
+  const keys=photos.flatMap(p=>[p.original_key,p.web_key]);
+  for(let i=0;i<keys.length;i+=1000)await env.GALLERIES.delete(keys.slice(i,i+1000));
+  // Also remove any orphaned upload objects in this specific gallery prefix.
+  // All application-created objects are scoped to g/<gallery UUID>/.
+  for(let i=0;i<10;i++){
+   const objects=await env.GALLERIES.list({prefix:'g/'+g.id+'/',limit:1000});
+   if(!objects.objects.length&&!objects.truncated)break;
+   if(!objects.objects.length||i===9)throw Error('Gallery storage cleanup incomplete');
+   await env.GALLERIES.delete(objects.objects.map(x=>x.key));
+  }
+  await env.DB.batch([
+   env.DB.prepare('DELETE FROM favorites WHERE gallery_id=?').bind(g.id),
+   env.DB.prepare('DELETE FROM photos WHERE gallery_id=?').bind(g.id),
+   env.DB.prepare('DELETE FROM galleries WHERE id=? AND deleting_at IS NOT NULL').bind(g.id)
+  ]);
+ }catch(e){
+  // Never unlock a partially deleted gallery, and permit manual retry only.
+  console.warn('Gallery permanent deletion incomplete');
+  fail(502,'Deletion is incomplete. Gallery access is locked. Retry permanent deletion to finish cleanup.');
+ }
+ return json({ok:true});
+}
 async function adminRoute(req,env,s,path){
  if(path==='/api/galleries'&&req.method==='GET'){
-  const gs=await all(env,'SELECT g.*, (SELECT COUNT(*) FROM photos p WHERE p.gallery_id=g.id) AS photo_count FROM galleries g ORDER BY created_at DESC LIMIT 200');
-  return json({galleries:gs.map(g=>({...view(g),client_email:g.client_email,project_id:g.project_id,photo_count:g.photo_count,note:g.note,notified_at:g.notified_at}))});
+  const gs=await all(env,'SELECT g.*, COALESCE(p.photo_count,0) AS photo_count,COALESCE(p.storage_bytes,0) AS storage_bytes FROM galleries g LEFT JOIN (SELECT gallery_id,COUNT(*) AS photo_count,SUM(original_size+web_size) AS storage_bytes FROM photos GROUP BY gallery_id) p ON p.gallery_id=g.id ORDER BY created_at DESC');
+  return json({galleries:gs.map(g=>adminView(g,g.storage_bytes,g.photo_count)),storage:{bytes:gs.reduce((n,g)=>n+g.storage_bytes,0),photos:gs.reduce((n,g)=>n+g.photo_count,0),archived:gs.filter(g=>g.archived_at).length}});
  }
  if(path==='/api/projects'&&req.method==='GET'){
   const result=await notion(env,'data_sources/'+PROJECTS+'/query','POST',{filter:{or:[{property:'Booking status',select:{equals:'Confirmed'}},{property:'Booking status',select:{equals:'Rescheduled'}}]},page_size:50,sorts:[{timestamp:'last_edited_time',direction:'descending'}]},true);
@@ -306,7 +351,31 @@ async function adminRoute(req,env,s,path){
  const m=path.match(/^\/api\/galleries\/([a-f0-9-]{36})(?:\/(.*))?$/i);if(!m||!validId(m[1]))fail(404,'Not found.');
  const g=await first(env,'SELECT * FROM galleries WHERE id=?',m[1]);if(!g)fail(404,'Gallery not found.');
  const sub=m[2]||'';
- if(!sub&&req.method==='GET'){const ps=await all(env,'SELECT id,filename,original_size,(SELECT COUNT(*) FROM favorites f WHERE f.photo_id=p.id) AS favorite FROM photos p WHERE gallery_id=? ORDER BY created_at,id',g.id);return json({gallery:{...view(g),project_id:g.project_id,client_email:g.client_email,note:g.note,notified_at:g.notified_at},photos:ps,link:galleryUrl(g)})}
+ if(!sub&&req.method==='GET'){const ps=await all(env,'SELECT id,filename,original_size,web_size,(SELECT COUNT(*) FROM favorites f WHERE f.photo_id=p.id) AS favorite FROM photos p WHERE gallery_id=? ORDER BY created_at,id',g.id);return json({gallery:adminView(g,ps.reduce((n,p)=>n+p.original_size+p.web_size,0),ps.length),photos:ps,link:galleryUrl(g)})}
+ if(sub==='delete'&&req.method==='POST')return permanentlyDelete(env,g,await readJson(req));
+ if(g.deleting_at)fail(409,'Deletion is in progress. Retry permanent deletion.');
+ if(sub==='archive'&&req.method==='POST'){
+  await run(env,'UPDATE galleries SET archived_at=COALESCE(archived_at,?),verified_at=NULL WHERE id=? AND deleting_at IS NULL',Date.now(),g.id);
+  return json({ok:true});
+ }
+ if(sub==='restore'&&req.method==='POST'){
+  if(!g.archived_at&&g.state!=='revoked')fail(409,'Gallery is not archived or revoked.');
+  // Archival never changes the underlying state. Revocation can be explicitly
+  // reversed, but never bypasses payment re-verification or an expired date.
+  await run(env,"UPDATE galleries SET archived_at=NULL,verified_at=NULL,state=CASE WHEN state='revoked' THEN CASE WHEN released_at IS NOT NULL THEN 'released' WHEN revoked_from IN ('draft','ready') THEN revoked_from WHEN synced_at IS NOT NULL THEN 'ready' ELSE 'draft' END ELSE state END,revoked_from=NULL WHERE id=? AND deleting_at IS NULL",g.id);
+  await advance(env,await first(env,'SELECT * FROM galleries WHERE id=?',g.id));
+  return json({ok:true});
+ }
+ if(sub==='extend'&&req.method==='POST'){
+  if(g.archived_at||g.state!=='released'||!g.expires_at)fail(409,'Restore a previously released gallery before extending access.');
+  const {days}=await readJson(req);
+  if(!Number.isInteger(days)||days<1||days>365)fail(400,'Choose 1 to 365 extra days.');
+  const result=await run(env,"UPDATE galleries SET expires_at=MAX(expires_at,?)+?,verified_at=NULL,reminder_at=NULL,delivered_synced_at=NULL WHERE id=? AND state='released' AND archived_at IS NULL AND deleting_at IS NULL",Date.now(),days*DAY,g.id);
+  if(result.meta.changes!==1)fail(409,'Gallery changed.');
+  await advance(env,await first(env,'SELECT * FROM galleries WHERE id=?',g.id));
+  return json({ok:true});
+ }
+ if(g.archived_at&&req.method!=='GET')fail(409,'Restore the archived gallery before editing.');
  if(sub==='upload'&&req.method==='POST'){
   if(g.state!=='draft')fail(409,'Only draft galleries accept uploads.');
   const len=Number(req.headers.get('Content-Length'));if(!Number.isFinite(len)||len<=0||len>60_000_000)fail(413,'Maximum upload size is 60 MB.');
@@ -316,7 +385,7 @@ async function adminRoute(req,env,s,path){
   if(stats.count>=MAX_PHOTOS||stats.size+orig.size+web.size>MAX_BYTES)fail(413,'Gallery limit: 500 photos or 2 GB.');
   const id=uuid(),o='g/'+g.id+'/'+id+'-original.jpg',w='g/'+g.id+'/'+id+'-web.jpg',name=clean(orig.name,120).replace(/[^a-zA-Z0-9._ -]/g,'_').replace(/\.jpe?g$/i,'')+'.jpg';
   try{await env.GALLERIES.put(o,orig,{httpMetadata:{contentType:'image/jpeg'}});await env.GALLERIES.put(w,web,{httpMetadata:{contentType:'image/jpeg'}});
-   const added=await run(env,"INSERT INTO photos(id,gallery_id,filename,original_key,web_key,original_size,web_size,original_crc,web_crc,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM galleries WHERE id=? AND state='draft') AND (SELECT COUNT(*) FROM photos WHERE gallery_id=?)<? AND (SELECT COALESCE(SUM(original_size+web_size),0) FROM photos WHERE gallery_id=?)+?<=?",id,g.id,name,o,w,orig.size,web.size,Number(oc),Number(wc),Date.now(),g.id,g.id,MAX_PHOTOS,g.id,orig.size+web.size,MAX_BYTES);
+   const added=await run(env,"INSERT INTO photos(id,gallery_id,filename,original_key,web_key,original_size,web_size,original_crc,web_crc,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM galleries WHERE id=? AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL) AND (SELECT COUNT(*) FROM photos WHERE gallery_id=?)<? AND (SELECT COALESCE(SUM(original_size+web_size),0) FROM photos WHERE gallery_id=?)+?<=?",id,g.id,name,o,w,orig.size,web.size,Number(oc),Number(wc),Date.now(),g.id,g.id,MAX_PHOTOS,g.id,orig.size+web.size,MAX_BYTES);
    if(added.meta.changes!==1)throw new Failure(409,'Gallery changed or limit reached.');
   }catch(e){await Promise.allSettled([env.GALLERIES.delete(o),env.GALLERIES.delete(w)]);throw e}
   return json({ok:true,id},201);
@@ -325,16 +394,16 @@ async function adminRoute(req,env,s,path){
   if(g.state!=='draft')fail(409,'Gallery is not a draft.');
   if(!await first(env,'SELECT id FROM photos WHERE gallery_id=? LIMIT 1',g.id))fail(400,'Upload photographs first.');
   if(!g.test)await getProject(env,g);
-  await run(env,"UPDATE galleries SET state='ready' WHERE id=? AND state='draft'",g.id);
+  await run(env,"UPDATE galleries SET state='ready' WHERE id=? AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL",g.id);
   const fresh=await first(env,'SELECT * FROM galleries WHERE id=?',g.id);await advance(env,fresh);return json({ok:true});
  }
  if(sub==='recheck'&&req.method==='POST'){await advance(env,g);return json({ok:true})}
- if(sub==='revoke'&&req.method==='POST'){await run(env,"UPDATE galleries SET state='revoked',verified_at=NULL WHERE id=?",g.id);return json({ok:true})}
+ if(sub==='revoke'&&req.method==='POST'){await run(env,"UPDATE galleries SET revoked_from=CASE WHEN state!='revoked' THEN state ELSE revoked_from END,state='revoked',verified_at=NULL WHERE id=? AND archived_at IS NULL AND deleting_at IS NULL",g.id);return json({ok:true})}
  const remove=sub.match(/^photos\/([a-f0-9-]{36})\/remove$/i);
  if(remove&&req.method==='POST'){
   if(g.state!=='draft')fail(409,'Only draft photos can be removed.');
   const p=await first(env,'SELECT * FROM photos WHERE id=? AND gallery_id=?',remove[1],g.id);if(!p)fail(404,'Image unavailable.');
-  const result=await run(env,"DELETE FROM photos WHERE id=? AND gallery_id=? AND EXISTS(SELECT 1 FROM galleries WHERE id=? AND state='draft')",p.id,g.id,g.id);
+  const result=await run(env,"DELETE FROM photos WHERE id=? AND gallery_id=? AND EXISTS(SELECT 1 FROM galleries WHERE id=? AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL)",p.id,g.id,g.id);
   if(result.meta.changes!==1)fail(409,'Gallery changed.');
   await Promise.allSettled([env.GALLERIES.delete(p.original_key),env.GALLERIES.delete(p.web_key)]);
   return json({ok:true});
@@ -361,7 +430,7 @@ export default {async fetch(req,env){
   if(path==='/api/session'&&req.method==='GET'){
    if(role!=='admin')return json({signed_in:!!s,role});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
-   return json({signed_in:!!s,role,pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+   return json({signed_in:!!s,role,gallery_management:'v1',pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }
   if(!s)fail(401,'Sign in to continue.');
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);

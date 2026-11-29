@@ -9,8 +9,8 @@ const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longis
 const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
- const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
- const env={DB:{prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){bucket.delete(k)}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
+ const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
+ const env={DB:{async batch(stmts){db.exec('BEGIN');try{const results=[];for(const st of stmts)results.push(await st.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}},prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){for(const key of Array.isArray(k)?k:[k])bucket.delete(key)},async list({prefix}){const keys=[...bucket.keys()].filter(k=>k.startsWith(prefix));return {objects:keys.slice(0,1000).map(key=>({key})),truncated:keys.length>1000}}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
  const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(other,OTHER,'Other','TEST other','released',now,now,now+86400000,now);
@@ -188,5 +188,101 @@ test('verification delivery retries use the same idempotency key; persistent fai
   attempts=[];assert.equal((await req(f,host,'/api/sign-in',null,'POST',{email:addr})).status,429);assert.equal(attempts.length,0);
  }
  attempts=[];f.env.AUTH_LIMIT.limit=async()=>({success:false});assert.equal((await req(f,CLIENT,'/api/sign-in',null,'POST',{email:ADDR})).status,429);assert.equal(attempts.length,0);
+ }finally{globalThis.fetch=previous;f.db.close()}
+});
+
+test('admin archives, filters, restores and extends gallery without losing storage or sending repeat delivery',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),p='/api/galleries/'+f.gid,now=Date.now(),prior=globalThis.fetch;let sends=[];
+ globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');sends.push(JSON.parse(opts.body));return Response.json({id:'delivery-test'})};
+ try{
+  f.db.prepare('UPDATE galleries SET notified_at=?,expires_at=?,reminder_at=? WHERE id=?').run(now,now+20*86400000,now,f.gid);
+  let r=await req(f,ADMIN,'/api/galleries',owner),{galleries,storage}=await r.json();assert.equal(storage.bytes,8);assert.equal(storage.photos,1);assert.equal(storage.archived,0);assert.equal(galleries.find(g=>g.id===f.gid).storage_bytes,8);
+  assert.equal((await req(f,CLIENT,p+'/archive',client,'POST',{})).status,404);
+  assert.equal((await req(f,ADMIN,p+'/archive',owner,'POST',{},'https://evil.example')).status,403);
+  assert.equal((await req(f,ADMIN,p+'/archive',owner,'POST',{})).status,200);
+  assert.equal((await req(f,CLIENT,p,client)).status,404);assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,404);
+  assert.deepEqual((await(await req(f,CLIENT,'/api/galleries',client)).json()).galleries,[]);
+  assert.equal((await req(f,ADMIN,p+'/photos/'+f.pid+'/web',owner)).status,200);
+  assert.equal((await req(f,ADMIN,p+'/extend',owner,'POST',{days:30})).status,409);
+  r=await req(f,ADMIN,'/api/galleries',owner);assert.equal((await r.json()).storage.archived,1);
+  let scheduled;await worker.scheduled({},f.env,{waitUntil(p){scheduled=p}});await scheduled;assert.equal(sends.length,0);
+  assert.equal((await req(f,ADMIN,p+'/restore',owner,'POST',{})).status,200);assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,200);assert.equal(sends.length,0);
+  for(const days of [0,366,1.5,'30'])assert.equal((await req(f,ADMIN,p+'/extend',owner,'POST',{days})).status,400);
+  assert.equal((await req(f,ADMIN,p+'/extend',owner,'POST',{days:30})).status,200);
+  const g=f.db.prepare('SELECT * FROM galleries WHERE id=?').get(f.gid);assert.equal(g.expires_at,now+50*86400000);assert.equal(g.reminder_at,null);assert.equal(g.notified_at,now);assert.equal(g.released_at<=now,true);assert.equal(sends.length,0);
+  f.db.prepare('UPDATE galleries SET expires_at=? WHERE id=?').run(now-86400000,f.gid);
+  await req(f,ADMIN,p+'/archive',owner,'POST',{});await req(f,ADMIN,p+'/restore',owner,'POST',{});
+  assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);
+  await req(f,ADMIN,p+'/extend',owner,'POST',{days:30});assert.ok(f.db.prepare('SELECT expires_at FROM galleries WHERE id=?').get(f.gid).expires_at>=now+30*86400000);
+  await req(f,ADMIN,p+'/revoke',owner,'POST',{});assert.equal((await req(f,CLIENT,p,client)).status,404);await req(f,ADMIN,p+'/restore',owner,'POST',{});assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,200);assert.equal(sends.length,0);
+ }finally{globalThis.fetch=prior;f.db.close()}
+});
+
+test('permanent deletion is admin-only, archive-and-backup gated, retryable, and scoped to one gallery',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),p='/api/galleries/'+f.gid,confirmation={confirm:'DELETE',backup_confirmed:true};
+ try{
+  f.db.prepare('INSERT INTO favorites VALUES(?,?,?)').run(f.gid,f.pid,ADDR);
+  const blob=f.bucket.get('original');f.bucket.set('g/'+f.gid+'/orphan.jpg',blob);f.bucket.set('g/'+f.other+'/unrelated.jpg',blob);
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',confirmation)).status,409);
+  await req(f,ADMIN,p+'/archive',owner,'POST',{});
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'delete',backup_confirmed:true})).status,400);
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'DELETE'})).status,400);
+  assert.equal((await req(f,ADMIN,p+'/delete',client,'POST',confirmation)).status,401);
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',confirmation,'https://evil.example')).status,403);
+  const originalDelete=f.env.GALLERIES.delete;f.env.GALLERIES.delete=async()=>{throw Error('mock storage outage')};
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',confirmation)).status,502);
+  assert.ok(f.db.prepare('SELECT deleting_at FROM galleries WHERE id=?').get(f.gid).deleting_at);
+  assert.equal((await req(f,ADMIN,p+'/restore',owner,'POST',{})).status,409);
+  assert.equal((await req(f,CLIENT,p,client)).status,404);
+  assert.equal((await req(f,ADMIN,p+'/photos/'+f.pid+'/web',owner)).status,409);
+  f.env.GALLERIES.delete=originalDelete;
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',confirmation)).status,200);
+  assert.equal((await req(f,ADMIN,p,owner)).status,404);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM favorites').get().n,0);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM photos').get().n,0);
+  assert.deepEqual([...f.bucket.keys()],['g/'+f.other+'/unrelated.jpg']);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM galleries').get().n,1);
+  assert.equal((await(await req(f,ADMIN,'/api/galleries',owner)).json()).storage.bytes,0);
+ }finally{f.db.close()}
+});
+
+test('real gallery retention, Notion cleanup and payment safeguards remain enforced',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),p='/api/galleries/'+f.gid,project=crypto.randomUUID(),now=Date.now(),prior=globalThis.fetch;
+ const row={id:project,parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:{Gallery:{url:CLIENT+'/?gallery='+f.gid},'Gallery ready':{checkbox:true},'Payment status':{select:{name:'Paid in full'}},'Contract status':{select:{name:'Signed'}}}},patches=[];
+ f.env.NOTION_TOKEN='mock-token';globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.notion.com/v1/pages/'+project);if(opts.method==='PATCH'){patches.push(JSON.parse(opts.body));Object.assign(row.properties,JSON.parse(opts.body).properties)}return Response.json(row)};
+ try{
+  f.db.prepare('UPDATE galleries SET test=0,project_id=?,notified_at=? WHERE id=?').run(project,now,f.gid);
+  await req(f,ADMIN,p+'/archive',owner,'POST',{});
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'DELETE',backup_confirmed:true})).status,409);assert.equal(f.bucket.size,2);assert.equal(patches.length,0);
+  await req(f,ADMIN,p+'/restore',owner,'POST',{});
+  assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);
+  await req(f,ADMIN,p+'/extend',owner,'POST',{days:30});
+  assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);
+  assert.equal(f.db.prepare('SELECT verified_at FROM galleries WHERE id=?').get(f.gid).verified_at,null);
+  await req(f,ADMIN,p+'/archive',owner,'POST',{});
+  f.db.prepare('UPDATE galleries SET released_at=?,notified_at=? WHERE id=?').run(now-366*86400000,now-366*86400000,f.gid);
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'DELETE',backup_confirmed:true})).status,200);
+  assert.deepEqual(patches,[{properties:{Gallery:{url:null},'Gallery ready':{checkbox:false}}}]);
+  assert.equal(row.properties['Contract status'].select.name,'Signed');assert.equal(row.properties['Payment status'].select.name,'Paid in full');
+ }finally{globalThis.fetch=prior;f.db.close()}
+});
+
+test('verified real gallery extension updates Notion expiry and does not send a duplicate delivery',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),client=await f.session(ADDR,'client'),p='/api/galleries/'+f.gid,project=crypto.randomUUID(),now=Date.now(),previous=globalThis.fetch;let refunded=false,patches=[],sent=0;
+ const fields={'Client email':{email:ADDR},'Contract status':{select:{name:'Signed'}},'Booking status':{select:{name:'Confirmed'}},'Payment status':{select:{name:'Paid in full'}},'Final project price':{number:200},'Total received':{number:200},'Invoice base received':{number:50},'Balance invoiced':{number:150},'Contract document ID':{rich_text:[{plain_text:'document-abc'}]},'Digital-only delivery confirmed':{checkbox:true},'Gallery ready':{checkbox:true},Gallery:{url:CLIENT+'/?gallery='+f.gid},'Booking UID':{rich_text:[{plain_text:'booking-abc'}]},'Stripe invoice ID':{rich_text:[{plain_text:'in_abc'}]}};
+ const row={id:project,parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:fields};
+ const inv={livemode:true,id:'in_abc',customer_email:ADDR,currency:'usd',status:'paid',amount_paid:15000,total:15000,amount_remaining:0,amount_paid_out_of_band:0,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,metadata:{workflow:'lipc_balance_v1',notion_page_id:project,booking_uid:'booking-abc',balance_cents:'15000',base_cents:'5000',final_cents:'20000'}};
+ f.env.NOTION_TOKEN='mock-token';f.env.PORTAL_DELIVERY_ENABLED='yes';f.env.STRIPE_PORTAL_READ_KEY='rk_live_mock';
+ globalThis.fetch=async(url,opts)=>{if(url.startsWith('https://api.notion.com/')){if(opts.method==='PATCH')patches.push(JSON.parse(opts.body));return Response.json(row)}
+  if(url.includes('/invoices/'))return Response.json(inv);
+  if(url.includes('/invoice_payments?'))return Response.json({has_more:false,data:[{status:'paid',livemode:true,invoice:'in_abc',currency:'usd',amount_paid:15000,payment:{type:'payment_intent',payment_intent:'pi_abc'}}]});
+  if(url.includes('/payment_intents/'))return Response.json({livemode:true,status:'succeeded',currency:'usd',amount_received:15000,latest_charge:{livemode:true,paid:true,status:'succeeded',captured:true,amount:15000,amount_refunded:refunded?15000:0,refunded,disputed:false}});
+  if(url==='https://api.resend.com/emails'){sent++;return Response.json({id:'mock'})}throw Error('unexpected URL')};
+ try{
+  f.db.prepare('UPDATE galleries SET test=0,project_id=?,notified_at=?,synced_at=?,delivered_synced_at=?,expires_at=? WHERE id=?').run(project,now,now,now,now+20*86400000,f.gid);
+  assert.equal((await req(f,ADMIN,p+'/extend',owner,'POST',{days:30})).status,200);
+  assert.equal(patches.length,1);assert.equal(patches[0].properties['Gallery expires'].date.start,new Date(now+50*86400000).toISOString());assert.equal(sent,0);
+  assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,200);
+  await req(f,ADMIN,p+'/archive',owner,'POST',{});refunded=true;await req(f,ADMIN,p+'/restore',owner,'POST',{});
+  assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);
+  assert.equal((await req(f,ADMIN,p+'/extend',owner,'POST',{days:10})).status,200);
+  assert.equal((await req(f,CLIENT,p+'/photos/'+f.pid+'/web',client)).status,403);assert.equal(sent,0);assert.equal(patches.length,1);
  }finally{globalThis.fetch=previous;f.db.close()}
 });
