@@ -96,6 +96,12 @@ async function mail(env,to,subject,heading,body,action=null,idem=null,otp=false)
   throw Object.assign(Error('Email delivery rejected'),{providerStatus:r.status});
  }
 }
+// Both issuance and verification must use the same current eligibility rules.
+async function clientSignInEligible(env,addr){
+ if(!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) LIMIT 1",addr,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL)))return true;
+ if(env.NOTION_TOKEN&&env.PORTAL_DELIVERY_ENABLED==='yes')try{return (await preparationProjects(env,addr)).length>0}catch{console.warn('Preparation access lookup unavailable')}
+ return false;
+}
 async function startAuth(req,env,role){
  const data=await readJson(req),addr=email(data.email),id=uuid();
  if(!validEmail(addr))fail(400,'Enter a valid email address.');
@@ -105,8 +111,7 @@ async function startAuth(req,env,role){
  const window=Math.floor(Date.now()/HOUR),key=await sha(role+'|'+addr);
  const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<8',key,window);
  if(gate.meta.changes!==1)fail(429,'Too many code requests. Try again after the next hour.');
- let allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):!!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) LIMIT 1",addr,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL));
- if(!allowed&&role==='client'&&env.NOTION_TOKEN&&env.PORTAL_DELIVERY_ENABLED==='yes')try{allowed=(await preparationProjects(env,addr)).length>0}catch{console.warn('Preparation access lookup unavailable')}
+ const allowed=role==='admin'?addr===email(env.PORTAL_ADMIN_EMAIL):await clientSignInEligible(env,addr);
  if(!allowed)return json({challenge:id}); // Do not reveal whether a client exists.
  // Rejection sampling for unbiased 6 digit codes.
  let n;do{n=crypto.getRandomValues(new Uint32Array(1))[0]}while(n>=4294000000);
@@ -136,7 +141,7 @@ async function finishAuth(req,env,role){
  const attempt=await run(env,'UPDATE challenges SET attempts=attempts+1 WHERE id=? AND used=0 AND attempts<5',id);
  if(attempt.meta.changes!==1||!eq(c.digest,await hmac(env,id+'|'+role+'|'+c.email+'|'+code)))fail(400,'Invalid or expired code.');
  if(role==='admin'&&c.email!==email(env.PORTAL_ADMIN_EMAIL))fail(403,'Access denied.');
- if(role==='client'&&!await first(env,"SELECT id FROM galleries WHERE client_email=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?)) LIMIT 1",c.email,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL)))fail(403,'Access denied.');
+ if(role==='client'&&!await clientSignInEligible(env,c.email))fail(403,'Access denied.');
  const used=await run(env,'UPDATE challenges SET used=1 WHERE id=? AND used=0 AND expires_at>?',id,Date.now());
  if(used.meta.changes!==1)fail(400,'Invalid or expired code.');
  let deviceCookie=null;
@@ -396,7 +401,7 @@ async function preparationJob(env,now){
   const p=projectInfo(row);if(!canPrepare(p,now)||!Number.isFinite(Date.parse(row.created_time))||Date.parse(row.created_time)<since||p.properties['Preparation sent']?.date?.start)continue;
   if(processed++>=3)break;
   try{
-   const g=guideFor(p),body='Thank you for booking with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us plan; final pricing, location, usage and contract terms will be agreed separately. If you received a discount code, enter it in the portal before the contract is approved. Your deposit remains unchanged.\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
+   const g=guideFor(p),body='Thank you for booking with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us plan; final pricing, location, usage and contract terms will be agreed separately. '+(isComplimentary(p.properties)?'Your complimentary booking discount has already been applied. No deposit is due.':discountEditable(p)?'If you received a standard discount code, enter it in the portal before contract approval. Your existing deposit remains unchanged.':'If you have questions about pricing or discounts, please contact the studio.')+'\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
    await run(env,'INSERT OR IGNORE INTO preparation_mail(project_id,claimed_at,client_email,payload) VALUES(?,?,?,?)',p.id,now,p.client_email,body);
    const item=await first(env,'SELECT * FROM preparation_mail WHERE project_id=?',p.id);
    if(!item||item.client_email!==p.client_email)continue;
