@@ -509,6 +509,9 @@ async function job(env){
  await run(env,'DELETE FROM sessions WHERE expires_at<=?',now);
  await run(env,'DELETE FROM auth_limits WHERE window<?',Math.floor(now/HOUR)-1);
  await run(env,'DELETE FROM trusted_admin_devices WHERE expires_at<=?',now);
+ // Retry deferred Notion cleanup without delaying gallery deletion.
+ const pending=await all(env,'SELECT * FROM gallery_link_cleanup ORDER BY COALESCE(checked_at,0),created_at LIMIT 3');
+ for(const item of pending)await cleanupGalleryLink(env,item);
  // Prioritize oldest verification across active galleries; no repeated notification after expiry.
  const gs=await all(env,"SELECT * FROM galleries WHERE state IN ('ready','released') AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR ?=1) AND (expires_at IS NULL OR expires_at>?) ORDER BY COALESCE(checked_at,0),created_at LIMIT 8",Number(testEnabled(env)),now);
  for(const g of gs)try{await advance(env,g,now)}catch{console.error('Portal gallery job failed')}
@@ -556,23 +559,29 @@ const retentionUntil=g=>!g.test&&(g.released_at||g.notified_at)?Math.max(g.relea
 function adminView(env,g,storageBytes=0,photoCount=0){
  return {...view(g),available:available(g)&&(g.test?testEnabled(env):env.PORTAL_DELIVERY_ENABLED==='yes'),test_retired:!!g.test&&!testEnabled(env),client_email:g.client_email,project_id:g.project_id,photo_count:photoCount,storage_bytes:storageBytes,note:g.note,access_override:g.access_override,access_override_at:g.access_override_at,access_override_reason:g.access_override_reason,notified_at:g.notified_at,released_at:g.released_at,archived_at:g.archived_at,deleting_at:g.deleting_at,retention_until:retentionUntil(g)};
 }
+// Notion is not a prerequisite to deleting private files. Retry only the exact old link.
+async function cleanupGalleryLink(env,item){
+ try{
+  const row=await notion(env,'pages/'+item.project_id,'GET',undefined,true);
+  if(row.id!==item.project_id||row.parent?.data_source_id?.toLowerCase()!==PROJECTS)throw Error('Notion project identity changed');
+  const expected=galleryUrl({id:item.gallery_id});
+  if(row.properties?.Gallery?.url===expected)await notion(env,'pages/'+item.project_id,'PATCH',{properties:{Gallery:{url:null},'Gallery ready':{checkbox:false}}},true);
+  await run(env,'DELETE FROM gallery_link_cleanup WHERE gallery_id=?',item.gallery_id);
+ }catch{
+  console.warn('Gallery deleted; Notion link cleanup pending');
+  try{await run(env,'UPDATE gallery_link_cleanup SET checked_at=? WHERE gallery_id=?',Date.now(),item.gallery_id)}catch{}
+ }
+}
 async function permanentlyDelete(env,g,data){
  if(data.confirm!=='DELETE'||data.backup_confirmed!==true)fail(400,'Type DELETE and confirm your independent backup.');
  if(retentionUntil(g)>Date.now()&&data.early_deletion_confirmed!==true)fail(409,'Confirm early deletion and that you will meet any outstanding retention obligations.');
  const now=Date.now(),locked=await run(env,'UPDATE galleries SET archived_at=COALESCE(archived_at,?),deleting_at=COALESCE(deleting_at,?),verified_at=NULL WHERE id=?',now,now,g.id);
  if(locked.meta.changes!==1)fail(409,'Gallery changed. Refresh before retrying.');
+ let step='storage';
  try{
-  // Clear only this gallery's current Notion link. Preserve delivery history,
-  // financial fields, contract, and unrelated links.
-  if(!g.test){
-   const row=await notion(env,'pages/'+g.project_id,'GET',undefined,true);
-   if(row.id!==g.project_id||row.parent?.data_source_id?.toLowerCase()!==PROJECTS)fail(409,'Notion project identity changed.');
-   if(row.properties?.Gallery?.url===galleryUrl(g)){
-    await notion(env,'pages/'+g.project_id,'PATCH',{properties:{Gallery:{url:null},'Gallery ready':{checkbox:false}}},true);
-   }
-  }
   const photos=await all(env,'SELECT original_key,web_key FROM photos WHERE gallery_id=?',g.id);
-  const keys=photos.flatMap(p=>[p.original_key,p.web_key]);
+  const proofs=await all(env,'SELECT proof_key FROM proof_photos WHERE gallery_id=?',g.id);
+  const keys=[...photos.flatMap(p=>[p.original_key,p.web_key]),...proofs.map(p=>p.proof_key)];
   for(let i=0;i<keys.length;i+=1000)await env.GALLERIES.delete(keys.slice(i,i+1000));
   // Also remove any orphaned upload objects in this specific gallery prefix.
   // All application-created objects are scoped to g/<gallery UUID>/.
@@ -582,7 +591,9 @@ async function permanentlyDelete(env,g,data){
    if(!objects.objects.length||i===9)throw Error('Gallery storage cleanup incomplete');
    await env.GALLERIES.delete(objects.objects.map(x=>x.key));
   }
+  step='database';
   await env.DB.batch([
+   ...(!g.test?[env.DB.prepare('INSERT OR IGNORE INTO gallery_link_cleanup(gallery_id,project_id,created_at) VALUES(?,?,?)').bind(g.id,g.project_id,now)]:[]),
    env.DB.prepare('DELETE FROM favorites WHERE gallery_id=?').bind(g.id),
    env.DB.prepare('DELETE FROM photos WHERE gallery_id=?').bind(g.id),
    env.DB.prepare('DELETE FROM proof_photos WHERE gallery_id=?').bind(g.id),
@@ -590,9 +601,10 @@ async function permanentlyDelete(env,g,data){
   ]);
  }catch(e){
   // Never unlock a partially deleted gallery, and permit manual retry only.
-  console.warn('Gallery permanent deletion incomplete');
-  fail(502,'Deletion is incomplete. Gallery access is locked. Retry permanent deletion to finish cleanup.');
+  console.warn('Gallery permanent deletion incomplete: '+step);
+  fail(502,'Deletion blocked during '+step+' cleanup. Gallery access is locked. Retry permanent deletion.');
  }
+ if(!g.test)await cleanupGalleryLink(env,{gallery_id:g.id,project_id:g.project_id});
  return json({ok:true});
 }
 async function adminRoute(req,env,s,path){
@@ -712,7 +724,7 @@ export default {async fetch(req,env){
   if(path==='/api/session'&&req.method==='GET'){
    if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1',discounts:'v1'});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
-   return json({signed_in:!!s,role,gallery_management:'v4',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+   return json({signed_in:!!s,role,gallery_management:'v5',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }
   if(!s)fail(401,'Sign in to continue.');
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);

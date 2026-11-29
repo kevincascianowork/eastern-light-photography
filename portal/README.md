@@ -80,3 +80,5 @@ Migration 0005 creates the coupon and reservation tables. Deploy the main websit
 
 ## Manual gallery access status
 In the studio gallery, Delivery → Access status offers Automatic (normal verified payment), Hold (blocks client downloads), and Release (explicit admin payment-verification override). A reason is required; the latest choice, administrator and timestamp are retained. Release requires final images, a valid assigned client and project, live delivery enabled, and unexpired access. Manual release does not depend on payment or Notion workflow status or provider availability; automatic mode retains all original verification requirements. Archival, revocation, and expiry still block access. No financial or contract fields are changed. Existing delivery emails are not resent. Migration 0006 is additive and defaults all existing galleries to Automatic.
+
+Deletion no longer depends on a successful Notion API call. Migration 0007 stores pending old gallery links in a durable cleanup queue; the scheduled worker retries only the matching old URL, never an unrelated or replacement gallery link. Storage/database failures lock access and report the failed stage.

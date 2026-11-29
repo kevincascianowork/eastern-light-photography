@@ -9,7 +9,7 @@ const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longis
 const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
- const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql','0005_discount_codes.sql','0006_access_override.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
+ const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql','0005_discount_codes.sql','0006_access_override.sql','0007_gallery_link_cleanup.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
  const env={DB:{async batch(stmts){db.exec('BEGIN');try{const results=[];for(const st of stmts)results.push(await st.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}},prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){for(const key of Array.isArray(k)?k:[k])bucket.delete(key)},async list({prefix}){const keys=[...bucket.keys()].filter(k=>k.startsWith(prefix));return {objects:keys.slice(0,1000).map(key=>({key})),truncated:keys.length>1000}}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,PORTAL_TEST_MODE:'yes',RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
  const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
@@ -476,4 +476,21 @@ test('live manual release works without Notion or Stripe and survives stale paym
   assert.equal((await req(f,ADMIN,route,owner,'POST',{mode:'hold',reason:'Hold'})).status,200);
   assert.equal((await req(f,CLIENT,download,client)).status,403);
  }finally{globalThis.fetch=previous;f.db.close()}
+});
+
+test('gallery deletion succeeds during Notion outage; deferred cleanup retries only matching link',async()=>{
+ const f=fixture(),owner=await f.session(OWNER,'admin'),p='/api/galleries/'+f.gid,project=crypto.randomUUID(),prior=globalThis.fetch;
+ const row={id:project,parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:{Gallery:{url:CLIENT+'/?gallery='+f.gid},'Gallery ready':{checkbox:true},'Payment status':{select:{name:'Paid in full'}}}};
+ try{
+  f.env.NOTION_TOKEN='mock';f.db.prepare('UPDATE galleries SET test=0,project_id=? WHERE id=?').run(project,f.gid);
+  globalThis.fetch=async()=>new Response('{}',{status:403});
+  assert.equal((await req(f,ADMIN,p+'/delete',owner,'POST',{confirm:'DELETE',backup_confirmed:true,early_deletion_confirmed:true})).status,200);
+  assert.equal((await req(f,ADMIN,p,owner)).status,404);assert.equal(f.bucket.size,0);
+  assert.ok(f.db.prepare('SELECT * FROM gallery_link_cleanup WHERE gallery_id=?').get(f.gid));
+  let patches=0;globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.notion.com/v1/pages/'+project);if(opts.method==='PATCH'){patches++;Object.assign(row.properties,JSON.parse(opts.body).properties)}return Response.json(row)};
+  f.env.PORTAL_TEST_MODE='no';
+  let task;await worker.scheduled({},f.env,{waitUntil(p){task=p}});await task;
+  assert.equal(patches,1);assert.equal(row.properties.Gallery.url,null);assert.equal(row.properties['Payment status'].select.name,'Paid in full');
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM gallery_link_cleanup').get().n,0);
+ }finally{globalThis.fetch=prior;f.db.close()}
 });
