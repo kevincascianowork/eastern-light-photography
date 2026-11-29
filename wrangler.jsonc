@@ -19,7 +19,8 @@
     "SIGNWELL_PHOTOGRAPHER_NAME": "Kevin Catizone-Casciano",
     "SIGNWELL_SENDER_EMAIL": "longislandphotoco@gmail.com",
     "SIGNWELL_AGREEMENT_APPROVED": "yes",
-    "SIGNWELL_LIVE_FROM": "2026-11-28"
+    "SIGNWELL_LIVE_FROM": "2026-11-28",
+    "STRIPE_FINAL_INVOICE_ENABLED": "yes"
   },
   "ratelimits": [
     {
@@ -39,5 +40,6 @@
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1
-  }
+  },
+  "keep_vars": true
 }
