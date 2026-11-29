@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker,{available,projectInfo,verifiedInvoice,verifiedCharge} from '../worker.mjs';
+import {makeZip} from '../zip.mjs';
+import {script} from '../ui.mjs';
+const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longislandphotoco.com';
+const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
+const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
+function fixture(){
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../migrations/0001_portal.sql',import.meta.url),'utf8'));const bucket=new Map();
+ const env={DB:{prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){bucket.delete(k)}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
+ const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
+ db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
+ db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(other,OTHER,'Other','TEST other','released',now,now,now+86400000,now);
+ db.prepare('INSERT INTO photos VALUES(?,?,?,?,?,?,?,?,?,?)').run(pid,gid,'sample.jpg','original','web',4,4,0x10f02a67,0x10f02a67,now);bucket.set('original',file);bucket.set('web',file);
+ async function session(addr,role){const secret=crypto.randomUUID().replaceAll('-','').repeat(2);db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(await digest(secret),addr,role,Date.now()+86400000);return '__Host-lipc_session='+secret}
+ return {db,bucket,env,gid,other,pid,session};
+}
+async function req(f,host,path,cookie,method='GET',data,origin=host){return worker.fetch(new Request(host+path,{method,headers:{...(cookie?{Cookie:cookie}:{}),...(method!=='GET'?{Origin:origin,'Content-Type':'application/json'}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})}),f.env)}
+test('private / host / setup guards and JS syntax',async()=>{const f=fixture();assert.doesNotThrow(()=>new Function(script));assert.equal((await req(f,'https://example.net','/')).status,404);assert.equal((await req(f,CLIENT,'/api/galleries')).status,401);assert.equal((await req(f,CLIENT,'/api/session')).status,200);delete f.env.PORTAL_AUTH_SECRET;assert.equal((await req(f,CLIENT,'/api/session')).status,503);f.db.close()});
+test('cross-client and cross-role access rejected; paid gallery downloads',async()=>{const f=fixture(),client=await f.session(ADDR,'client'),admin=await f.session(OWNER,'admin'),url='/api/galleries/'+f.gid+'/photos/'+f.pid+'/web';
+ assert.equal((await req(f,CLIENT,url,client)).status,200);
+ assert.equal((await req(f,CLIENT,url,await f.session(OTHER,'client'))).status,404);
+ assert.equal((await req(f,ADMIN,'/api/galleries',client)).status,401);
+ assert.equal((await req(f,CLIENT,'/api/galleries',admin)).status,401);
+ assert.equal((await req(f,CLIENT,'/api/galleries/'+f.other,client)).status,404);
+ const z=await req(f,CLIENT,'/api/galleries/'+f.gid+'/download/original/1',client);assert.equal(z.status,200);const ab=await z.arrayBuffer();assert.equal(new DataView(ab).getUint32(0,true),0x04034b50);
+ assert.equal((await req(f,CLIENT,'/api/galleries/'+f.gid+'/photos/'+f.pid+'/favorite',client,'POST',{favorite:true},'https://evil.example')).status,403);
+ const fav=await req(f,CLIENT,'/api/galleries/'+f.gid+'/photos/'+f.pid+'/favorite',client,'POST',{favorite:true});assert.equal(fav.status,200);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM favorites').get().n,1);
+ f.db.prepare('UPDATE galleries SET state=? WHERE id=?').run('ready',f.gid);assert.equal((await req(f,CLIENT,url,client)).status,403);
+ f.db.prepare('UPDATE galleries SET state=?,expires_at=? WHERE id=?').run('released',Date.now()-1,f.gid);assert.equal((await req(f,CLIENT,url,client)).status,403);f.db.close()});
+test('OTP delivered only to eligible email, challenge single use, session scoped',async()=>{const f=fixture();let sent=[];const prior=globalThis.fetch;globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');sent.push(JSON.parse(opts.body));return new Response('{}',{status:200})};
+ try{
+ const bad=await (await req(f,CLIENT,'/api/sign-in',null,'POST',{email:'stranger@example.com'})).json();assert.ok(bad.challenge);assert.equal(sent.length,0);
+ const {challenge}=await(await req(f,CLIENT,'/api/sign-in',null,'POST',{email:ADDR})).json();assert.equal(sent[0].to[0],ADDR);const code=sent[0].text.match(/Your sign-in code: (\d{6})/)[1];
+ assert.equal((await req(f,ADMIN,'/api/verify',null,'POST',{challenge,code})).status,400);
+ const ok=await req(f,CLIENT,'/api/verify',null,'POST',{challenge,code});assert.equal(ok.status,200);assert.match(ok.headers.get('Set-Cookie'),/Secure; HttpOnly; SameSite=Strict/);
+ assert.equal((await req(f,CLIENT,'/api/verify',null,'POST',{challenge,code})).status,400);
+ const active=ok.headers.get('Set-Cookie').split(';')[0];assert.equal((await req(f,CLIENT,'/api/galleries',active)).status,200);
+ assert.equal((await req(f,ADMIN,'/api/galleries',active)).status,401);
+ await req(f,CLIENT,'/api/sign-out',active,'POST',{});assert.equal((await req(f,CLIENT,'/api/galleries',active)).status,401);
+ }finally{globalThis.fetch=prior;f.db.close()}});
+test('test delivery is isolated, emails only test address and releases once',async()=>{const f=fixture(),owner=await f.session(OWNER,'admin');let sent=[];const prev=globalThis.fetch;globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');sent.push(JSON.parse(opts.body));return new Response('{}',{status:200})};
+ try{let r=await req(f,ADMIN,'/api/galleries',owner,'POST',{test:true});assert.equal(r.status,201);const {id}=await r.json();assert.equal(f.db.prepare('SELECT project_id FROM galleries WHERE id=?').get(id).project_id,null);
+ assert.equal((await req(f,ADMIN,'/api/galleries/'+id+'/ready',owner,'POST',{})).status,400);
+ f.db.prepare('UPDATE galleries SET state=?,notified_at=NULL,expires_at=NULL,released_at=NULL,verified_at=NULL WHERE id=?').run('draft',f.gid);
+ r=await req(f,ADMIN,'/api/galleries/'+f.gid+'/ready',owner,'POST',{});assert.equal(r.status,200);assert.equal(sent.length,1);assert.equal(sent[0].to[0],ADDR);assert.match(sent[0].subject,/^TEST/);
+ await req(f,ADMIN,'/api/galleries/'+f.gid+'/recheck',owner,'POST',{});assert.equal(sent.length,1);
+ }finally{globalThis.fetch=prev;f.db.close()}});
+test('Stripe verification requires exact signed, paid, matched, unrefunded invoice and charge',()=>{const id=crypto.randomUUID(),p={'Client email':{email:ADDR},'Contract status':{select:{name:'Signed'}},'Booking status':{select:{name:'Confirmed'}},'Payment status':{select:{name:'Paid in full'}},'Final project price':{number:200},'Total received':{number:200},'Invoice base received':{number:50},'Balance invoiced':{number:150},'Contract document ID':{rich_text:[{plain_text:'document-abc'}]},'Digital-only delivery confirmed':{checkbox:true},'Gallery ready':{checkbox:true},'Booking UID':{rich_text:[{plain_text:'booking-abc'}]},'Stripe invoice ID':{rich_text:[{plain_text:'in_abc'}]}};
+ const info=projectInfo({id,parent:{data_source_id:'426985ec-6c41-81a6-906a-000b5934bc6c'},properties:p}),g={project_id:id,client_email:ADDR};
+ const inv={livemode:true,id:'in_abc',customer_email:ADDR,currency:'usd',status:'paid',amount_paid:15000,total:15000,amount_remaining:0,amount_paid_out_of_band:0,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,metadata:{workflow:'lipc_balance_v1',notion_page_id:id,booking_uid:'booking-abc',balance_cents:'15000',base_cents:'5000',final_cents:'20000'}};
+ assert.ok(verifiedInvoice(g,info,inv));for(const mod of [{livemode:false},{customer_email:OTHER},{amount_paid:14999},{status:'open'},{amount_paid_out_of_band:15000},{post_payment_credit_notes_amount:1}])assert.equal(verifiedInvoice(g,info,{...inv,...mod}),false);
+ assert.equal(verifiedInvoice({...g,client_email:OTHER},info,inv),false);
+ assert.equal(verifiedInvoice(g,{...info,contract:'Not sent'},inv),false);
+ const pi={livemode:true,status:'succeeded',currency:'usd',amount_received:15000,latest_charge:{livemode:true,paid:true,status:'succeeded',captured:true,amount:15000,amount_refunded:0,refunded:false,disputed:false}};
+ assert.ok(verifiedCharge(inv,pi));assert.equal(verifiedCharge(inv,{...pi,latest_charge:{...pi.latest_charge,amount_refunded:1}}),false);assert.equal(verifiedCharge(inv,{...pi,latest_charge:{...pi.latest_charge,disputed:true}}),false);
+});
+test('gallery available only before expiry and with recent verification',()=>{const now=Date.now(),g={state:'released',expires_at:now+1000,verified_at:now};assert.ok(available(g,now));assert.equal(available({...g,verified_at:now-3600001},now),false);assert.equal(available({...g,state:'revoked'},now),false)});
