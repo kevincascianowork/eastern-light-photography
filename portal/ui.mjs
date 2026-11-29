@@ -1,7 +1,219 @@
-export function shell(role){return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'+ (role==='admin'?'Studio management':'Client portal') +' | Long Island Photo Co.</title><link rel="stylesheet" href="/portal.css"><script src="/portal.js" defer></script></head><body data-role="'+role+'"><a class="skip" href="#main">Skip to content</a><header><a class="wordmark" href="https://longislandphotoco.com/">LONG ISLAND<span>PHOTO CO.</span></a><span class="header-label">'+(role==='admin'?'STUDIO MANAGEMENT':'CLIENT PORTAL')+'</span><button class="quiet hidden" id="logout">Sign out</button></header><main id="main" aria-busy="true"><p>Loading your portal…</p></main><footer><span>LONG ISLAND PHOTO CO. · EST. 2026</span><a href="mailto:inquiry@longislandphotoco.com">inquiry@longislandphotoco.com</a></footer><noscript>JavaScript is required to use the private portal.</noscript></body></html>'}
+export function shell(role){
+ const admin=role==='admin';
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'+(admin?'Studio management':'Client portal')+' | Long Island Photo Co.</title><link rel="stylesheet" href="/portal.css"><script src="/portal.js" defer></script></head><body data-role="'+role+'"><a class="skip" href="#main">Skip to content</a><header class="site-header"><div class="frame header-inner"><a class="wordmark" href="https://longislandphotoco.com/" aria-label="Long Island Photo Co. home">LONG ISLAND<span>PHOTO CO.</span></a><div class="header-nav"><span class="header-label">'+(admin?'Studio management':'Client portal')+'</span><button class="quiet hidden" id="logout">Sign out</button></div></div></header><main id="main" aria-busy="true"><div class="frame loading"><p class="kicker">PRIVATE ACCESS</p><h1>Loading your portal.</h1></div></main><footer><div class="frame footer-inner"><div><a class="wordmark" href="https://longislandphotoco.com/">LONG ISLAND<span>PHOTO CO.</span></a><p>Smithtown, NY · Serving Long Island</p></div><div class="footer-contact"><a href="mailto:inquiry@longislandphotoco.com">inquiry@longislandphotoco.com</a><p>© 2026 Long Island Photo Co.</p></div></div></footer><noscript>JavaScript is required to use the private portal.</noscript></body></html>'
+}
 export const css=`
-:root{--ink:#20231f;--paper:#f5f3ed;--muted:#686d61;--line:#d5d3c9;--gold:#b9ab83;--dark:#30342d}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 Arial,Helvetica,sans-serif;min-height:100vh;display:flex;flex-direction:column}header{background:var(--ink);color:var(--paper);min-height:78px;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 6%;border-bottom:1px solid #414339}a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}button,input,select{font:inherit}button,a.button{cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #b49555;outline-offset:3px}.skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;background:white;padding:12px;z-index:10}.wordmark{font-size:13px;letter-spacing:.17em;font-weight:800;line-height:1.4}.wordmark span{display:block;letter-spacing:.37em;font-size:11px}.header-label,.kicker{font-size:10px;letter-spacing:.22em;font-weight:bold}.header-label{color:#c3c3b5}main{width:min(1260px,100%);margin:auto;padding:54px 6% 70px;flex:1}footer{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:18px 6%;background:var(--ink);color:#cbccbf;font-size:11px;letter-spacing:.04em}h1,h2{font-family:Georgia,'Times New Roman',serif;font-weight:400;letter-spacing:-.035em;line-height:1.12;margin:0 0 18px}h1{font-size:clamp(38px,5vw,64px)}h2{font-size:clamp(27px,3vw,40px)}h3{font-size:18px;margin:0 0 8px}p{margin:0 0 16px}.muted,.kicker{color:var(--muted)}.kicker{margin:0 0 12px}.hidden{display:none!important}.login{width:min(100%,460px);margin:4vh auto 8vh;border:1px solid var(--line);padding:36px;background:#fdfbf6}.login h1{font-size:42px}.login label{display:block;font-weight:bold;margin:14px 0 5px}.login .trust-label{font-weight:normal;display:flex;align-items:center;gap:8px}.trust-check{width:auto;accent-color:var(--ink)}input,select{width:100%;padding:12px;border:1px solid #9b9e90;background:white;color:var(--ink);border-radius:0}.button,button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:12px 18px;background:var(--ink);color:var(--paper);border:1px solid var(--ink);font-size:13px;font-weight:bold;text-align:center}.button:hover,button:hover{background:#42483c;text-decoration:none}.secondary{background:transparent;color:var(--ink);border-color:#a2a498}.secondary:hover{background:#e2dfd2}.quiet{background:transparent;border-color:#858778;color:inherit}.full{width:100%;margin-top:14px}.notice{padding:14px 16px;background:#eee9d9;border-left:3px solid #ad945a;margin:10px 0 20px}.notice:empty{display:none}.error{background:#f4e5df;color:#792f27;border-color:#a7503b}.panel{padding:25px;border:1px solid var(--line);background:#fcfaf5;margin-bottom:18px}.row{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}.actions{display:flex;gap:8px;flex-wrap:wrap}.project-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:14px}.stat{border:1px solid var(--line);padding:16px;background:#eeece3}.stat small{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.08em}.stat strong{font-size:20px}.photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start}.photo{background:#fcfaf6;border:1px solid var(--line);min-width:0}.photo img{width:100%;height:clamp(160px,25vw,350px);object-fit:contain;background:#dcdad0;display:block;cursor:zoom-in}.photo-body{padding:10px}.photo-name{font-size:12px;overflow-wrap:anywhere;margin-bottom:8px}.photo .actions button,.photo .button{padding:7px 9px;font-size:11px}.section{margin-top:28px}.gallery-card{display:flex;text-align:left;flex-direction:column;align-items:flex-start;gap:8px;background:#fdfbf6;color:var(--ink);border:1px solid var(--line);padding:24px}.gallery-card:hover{background:#e6e2d6}.label{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}.danger{border-color:#99483d;color:#99483d;background:transparent}.danger:hover{background:#ead6ce}.progress{width:100%;height:12px;accent-color:#565f4a}.download-part{padding:9px 12px}.table{width:100%;border-collapse:collapse}.table td,.table th{padding:10px 5px;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere}.table th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em}.table-wrap{overflow-x:auto}dialog{border:1px solid #8b8c7f;color:var(--paper);background:var(--ink);max-width:96vw;max-height:96vh;padding:10px}dialog::backdrop{background:#151714e6}dialog img{display:block;object-fit:contain;max-width:90vw;max-height:84vh;margin:auto}.view-close{display:block;margin-left:auto;margin-bottom:8px}#status:focus{outline:none}@media(max-width:680px){main{padding:32px 5% 45px}.header-label{display:none}.panel,.login{padding:18px}.photos{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.photo img{height:180px}.actions{gap:6px}.project-grid{grid-template-columns:1fr}.photo-body{padding:8px}.photo .actions{flex-direction:column}.table{font-size:12px}.row{align-items:flex-start}.wordmark{font-size:12px}}
-.gallery-filter{min-width:min(100%,220px)}.gallery-filter label,.extend-row+label{display:block;font-size:12px;color:var(--muted)}.status-pill{display:inline-block;padding:4px 8px;border:1px solid var(--line);background:#eeece3;font-size:11px;white-space:nowrap}.status-alert{background:#f4e5df;color:#792f27}.extend-row{display:flex;gap:8px;align-items:center;margin:8px 0}.extend-row input{max-width:120px}.danger-zone{border-top:1px solid #cfa9a0;padding-top:18px}.danger-zone input[type=text]{max-width:220px;display:block;margin:7px 0}.backup-label{display:flex;gap:8px;align-items:center;margin:12px 0}.table{min-width:660px}
+/* LIPC editorial portal v2 — same palette and typography as the public site. */
+:root{
+ --ink:#20231f;--paper:#f5f3ed;--white:#fff;--muted:#666b5f;--line:#d5d3c9;
+ --gold:#b9ab83;--dark:#30342d;--light:#c2c3b9;--error:#8b3d31;--gap:clamp(18px,2.5vw,32px);
+ --gutter:clamp(20px,6vw,84px);--serif:Georgia,"Times New Roman",serif
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 Arial,Helvetica,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+main{flex:1;min-width:0}
+.frame{width:min(1440px,100%);margin-inline:auto;padding-inline:var(--gutter)}
+.site-header{background:var(--ink);color:var(--paper);border-bottom:1px solid #414339}
+.header-inner{min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:20px}
+.header-nav{display:flex;align-items:center;gap:26px}
+.wordmark{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.17em;line-height:1.45;text-decoration:none}
+.wordmark span{display:block;letter-spacing:.26em;font-size:12px}
+.header-label{font-size:13px;color:var(--light)}
+footer{background:#181b17;color:var(--light);font-size:11px}
+.footer-inner{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;padding-block:27px}
+.footer-inner p{margin:7px 0 0}
+.footer-contact{text-align:right}
+a{color:inherit;text-underline-offset:3px}
+a:hover{text-decoration:underline}
+button,input,select{font:inherit}
+button,a.button,summary{cursor:pointer}
+button:disabled{opacity:.48;cursor:not-allowed}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #ae935d;outline-offset:3px}
+.skip{position:absolute;left:-9999px;z-index:30}
+.skip:focus{left:8px;top:8px;background:white;padding:12px}
+h1,h2,h3,p{margin:0}
+h1,h2{font-family:var(--serif);font-weight:400;letter-spacing:-.045em;line-height:1.09}
+h1{font-size:clamp(39px,5vw,68px)}
+h2{font-size:clamp(28px,3vw,40px)}
+h3{font-size:16px;line-height:1.35}
+p{margin:0 0 12px}
+p:last-child{margin-bottom:0}
+.kicker,.eyebrow,.label{font-size:11px;text-transform:uppercase;letter-spacing:.19em;font-weight:700;color:var(--muted)}
+.kicker{margin-bottom:13px}
+.muted{color:var(--muted);font-size:14px}
+.hidden{display:none!important}
+.loading{padding-block:80px}
+.page-hero{background:var(--ink);color:var(--paper)}
+.hero-inner>div:first-child{min-width:0}.hero-inner{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding-block:42px 38px}
+.page-hero h1{max-width:100%;overflow-wrap:anywhere}
+.page-hero .kicker,.page-hero .muted{color:var(--light)}
+.page-hero .muted{margin-top:13px;max-width:850px;font-size:15px}
+.hero-actions{display:flex;gap:9px;flex-wrap:wrap;align-items:center;flex-shrink:0}
+.content{padding-block:32px 72px}
+.section{margin-top:32px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.button,button{display:inline-flex;justify-content:center;align-items:center;gap:8px;min-height:42px;padding:10px 16px;background:var(--ink);color:var(--paper);border:1px solid var(--ink);text-decoration:none;font-size:13px;font-weight:600;line-height:1.35;text-align:center;border-radius:0}
+.button:hover,button:hover{background:#414739;text-decoration:none}
+.secondary{border-color:#a5a69b;background:transparent;color:var(--ink)}
+.secondary:hover{background:#e6e4db}
+.quiet{background:transparent;border-color:#858778;color:inherit;font-weight:400}
+.quiet:hover{background:rgba(186,188,174,.14)}
+.page-hero .secondary{color:var(--paper);border-color:#858778}
+.page-hero .secondary:hover{background:#3b4037}
+.page-hero .inverse{color:var(--ink);background:#e3e0d3;border-color:#e3e0d3}
+.page-hero .inverse:hover{background:#fff}
+.text-button{background:none;border:0;border-bottom:1px solid currentColor;color:inherit;padding:4px 0;min-height:30px;font-weight:500}
+.text-button:hover{background:none;color:var(--muted)}
+.page-hero .text-button:hover{color:#d1c9b5}
+.danger{color:var(--error);border-color:#b58b81;background:transparent}
+.danger:hover{color:#6a2c24;background:#f3e4df}
+.full{width:100%;margin-top:12px}
+input:not([type=checkbox]),select{width:100%;min-width:0;min-height:43px;padding:10px 12px;border:1px solid #b9bbaf;background:var(--white);color:var(--ink);border-radius:0;line-height:1.35}
+input[type=file]{font-size:13px}
+label{display:block;font-size:13px;font-weight:600}
+.trust-check{width:17px;height:17px;margin:0;accent-color:var(--ink);flex:none}
+.trust-label,.backup-label{display:flex;align-items:center;gap:10px;font-weight:400;font-size:13px}
+.notice{padding:12px 14px;background:#e9e6da;border-left:3px solid #a89b71;margin:12px 0;font-size:14px;overflow-wrap:anywhere}
+.notice:empty{display:none}
+.error{background:#f3e3df;color:#782d24;border-color:#a7503b}
+.panel{padding:var(--gap);border:1px solid var(--line);background:#fff}
+.panel h2{margin-bottom:12px}
+.panel h3{margin-bottom:8px}
+.panel .muted{margin-bottom:14px}
+.auth-layout{display:grid;grid-template-columns:1fr 1fr;min-height:calc(100vh - 191px)}
+.auth-intro{display:flex;flex-direction:column;justify-content:center;padding:clamp(38px,6vw,100px) var(--gutter);background:var(--ink);color:var(--paper);border-right:1px solid #414339}
+.auth-intro h1{max-width:600px;font-size:clamp(43px,5.3vw,76px);margin-bottom:20px}
+.auth-intro .kicker,.auth-intro .muted{color:var(--light)}
+.auth-intro .muted{font-size:16px;max-width:430px}
+.auth-intro .auth-rule{height:1px;background:#606558;width:70px;margin:24px 0}
+.auth-form{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:clamp(32px,6vw,90px) var(--gutter)}
+.login{width:min(100%,440px)}
+.login h2{font-size:clamp(35px,4vw,49px);margin-bottom:12px}
+.login .muted{margin-bottom:20px}
+.login form label{margin:16px 0 6px}
+.login form .trust-label{margin:15px 0 8px}
+.login form input[autocomplete=one-time-code]{font-size:23px;letter-spacing:.25em}
+.login form .button,.login form button{margin-top:18px}
+.login .help{font-size:13px;color:var(--muted);margin-top:24px}
+.login .help a{text-decoration:underline}
+.auth-back{width:min(100%,440px);margin-bottom:20px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));border-block:1px solid var(--line);margin-bottom:28px}
+.stat{padding:18px 20px;border-right:1px solid var(--line);min-width:0}
+.stat:first-child{padding-left:0}
+.stat:last-child{border-right:0}
+.stat small{display:block;color:var(--muted);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.105em;margin-bottom:5px}
+.stat strong{font-size:23px;line-height:1.22;font-weight:600;overflow-wrap:anywhere}
+.stat .small-value{font-size:17px}
+.toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.toolbar h2{margin:0}
+.filter-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.filter-controls>div{min-width:155px}
+.filter-controls label{margin-bottom:5px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.filter-controls .search-field{flex:1;min-width:200px}
+.count{font-size:12px;color:var(--muted);margin-bottom:10px}
+.status-pill{display:inline-flex;gap:6px;align-items:center;font-size:11px;font-weight:600;line-height:1.2;padding:5px 8px;background:#eae8df;color:#53594e;white-space:normal}
+.status-pill::before{content:'';width:6px;height:6px;background:currentColor;flex:none;border-radius:50%}
+.status-good{background:#e2e9df;color:#38543c}
+.status-wait{background:#efe7d5;color:#705a2a}
+.status-alert{background:#f3e3df;color:var(--error)}
+.table{border-collapse:collapse;width:100%;font-size:14px;table-layout:auto}
+.table th{text-transform:uppercase;letter-spacing:.09em;font-size:10px;font-weight:700;color:var(--muted);background:#ebe9e0;text-align:left;padding:12px 14px;white-space:nowrap}
+.table td{padding:17px 14px;border-bottom:1px solid var(--line);vertical-align:middle;overflow-wrap:anywhere}
+.table td:first-child{width:32%}
+.table tr:hover td{background:#eeece3}
+.table .project-title{display:inline-flex;justify-content:flex-start;text-align:left;padding:0;border:none;min-height:auto;background:none;color:var(--ink);font-size:16px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.table .project-title:hover{text-decoration:underline;text-underline-offset:4px}
+.table .project-sub{margin-top:4px;color:var(--muted);font-size:12px}
+.table .table-open{font-size:17px;line-height:1;padding:4px 0;min-height:30px;color:var(--muted);border:0;background:none}
+.table .table-open:hover{color:var(--ink)}
+.table td[data-label=Open]{width:32px}
+.empty{padding:32px;border:1px dashed #c4c4b8;text-align:center;color:var(--muted);font-size:14px}
+.empty h3{color:var(--ink);margin-bottom:8px}
+.disclosure{border-block-end:1px solid var(--line);padding-block:16px}
+.disclosure summary,.download-group summary{display:flex;justify-content:space-between;align-items:center;gap:10px;list-style:none;font-size:14px;font-weight:600}
+summary::-webkit-details-marker{display:none}
+.disclosure summary::after,.download-group summary::after{content:'+';font-size:19px;font-weight:400;color:var(--muted)}
+.disclosure[open] summary::after,.download-group[open] summary::after{content:'−'}
+.disclosure-body{padding-top:18px}
+.create-panel{margin-bottom:28px;border:1px solid var(--line);background:var(--white);padding:16px 20px}
+.create-panel summary{font-size:16px}
+.create-panel .form-grid{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
+.create-panel .form-grid label{margin-bottom:5px}
+.create-panel .actions{margin-top:12px}
+.storage-note{font-size:12px;color:var(--muted);margin-top:-14px;margin-bottom:28px}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,330px);gap:var(--gap);align-items:start}
+.workspace>section,.workspace>aside{min-width:0}
+.side-panel{border-top:2px solid var(--ink)}
+.side-panel .control-section{padding:20px 0;border-bottom:1px solid var(--line)}
+.side-panel h2{font-size:27px;margin-bottom:12px}
+.side-panel h3{margin-bottom:8px}.retention-title{display:block;font-family:var(--serif);font-size:27px;line-height:1.12;letter-spacing:-.035em;font-weight:400}.control-section .kicker{display:block;margin-bottom:9px}.control-section .status-pill+.muted{margin-top:12px}
+.side-panel .actions{align-items:stretch}
+.side-panel .actions .button,.side-panel .actions button{flex:auto}
+.control-section .muted{font-size:13px;margin-bottom:12px}
+.extend-row{display:flex;gap:8px;align-items:center;margin:8px 0}
+.extend-row input{max-width:88px}
+.danger-zone{padding-top:18px;border-top:1px solid #cba39b;margin-top:16px}
+.danger-zone input[type=text]{max-width:220px;display:block;margin:7px 0}
+.backup-label{margin:12px 0}
+.upload-box{border:1px dashed #b9bbaf;background:#eeece3;padding:20px;margin:14px 0}
+.upload-box label{margin-bottom:7px}
+.upload-box .actions{margin:12px 0 0}
+.progress{width:100%;height:10px;accent-color:var(--ink);margin-top:12px}
+.gallery-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:16px}
+.gallery-card{display:flex;flex-direction:column;align-items:stretch;text-align:left;justify-content:space-between;gap:24px;padding:24px;border:1px solid var(--line);background:#fff;color:var(--ink);min-height:185px}
+.gallery-card:hover{background:#eae8df;border-color:#aaa99c}
+.gallery-card h3{font-family:var(--serif);font-size:30px;font-weight:400;letter-spacing:-.035em;overflow-wrap:anywhere;margin:12px 0 7px}
+.gallery-card .status-pill{align-self:flex-start}
+.gallery-card .card-action{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:13px;font-size:13px;font-weight:600}
+.gallery-card .muted{font-size:12px}
+.delivery-band{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;padding:0 0 20px;border-bottom:1px solid var(--line);margin-bottom:25px}
+.delivery-band .status-pill{margin-bottom:7px}
+.delivery-band .muted{font-size:13px}
+.gallery-head{margin-bottom:18px}
+.downloads{display:flex;align-items:flex-start;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.download-group{position:relative;border:1px solid #a5a69b;background:#fff;padding:10px 13px;min-width:175px}
+.download-group .actions{margin-top:10px}
+.download-group a{flex:1}
+.photos{columns:3;column-gap:16px}
+.workspace .photos{columns:2}
+.photo{display:inline-block;vertical-align:top;width:100%;break-inside:avoid;margin:0 0 18px;border:0;background:transparent;min-width:0}
+.photo-preview{display:block;width:100%;padding:0;border:0;background:#e1ded2;min-height:0;overflow:hidden}
+.photo-preview:hover{background:#e1ded2;opacity:.95}
+.photo img{width:100%;height:auto;max-height:660px;object-fit:contain;display:block}
+.photo-body{padding:10px 0 12px;border-bottom:1px solid var(--line)}
+.photo-name{font-size:12px;overflow-wrap:anywhere;line-height:1.4;margin:0 0 7px;color:var(--muted)}
+.photo .actions{gap:14px}
+.photo .actions button,.photo .button,.photo .actions a{font-size:12px;min-height:32px;padding:4px 0;background:none;border:none;color:var(--ink);font-weight:500;text-decoration:underline;text-underline-offset:3px}
+.photo .actions [aria-pressed=true]{font-weight:700;color:#37543b}
+.photo .actions button.danger{color:var(--error)}
+.photo .actions button:hover,.photo .actions a:hover{color:var(--muted)}
+.photo .muted{font-size:12px;margin-bottom:6px}
+.project-details{background:#fff;border:1px solid var(--line);padding:20px 24px;margin:0 0 28px}
+.project-details .stats{margin:16px 0;border-top:0}
+.project-details .stat strong{font-size:20px}
+.project-details summary{font-family:var(--serif);font-size:26px;font-weight:400;letter-spacing:-.03em}
+.project-details .actions{margin-top:14px}
+dialog{border:1px solid #65685d;color:var(--paper);background:var(--ink);max-width:96vw;max-height:96vh;padding:16px}
+dialog::backdrop{background:#181b17ee}
+dialog img{display:block;object-fit:contain;max-width:91vw;max-height:82vh;margin:auto}
+.lightbox-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px;font-size:13px}
+.lightbox-toolbar .quiet{min-height:32px}
+@media(max-width:1050px){.stats{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.workspace{grid-template-columns:minmax(0,1fr) minmax(255px,280px)}.table td,.table th{padding-inline:10px}.hero-inner{align-items:flex-start}.hero-actions{flex-shrink:1}}
+@media(max-width:760px){
+ .header-inner{min-height:66px}.header-nav{gap:12px}.header-label{font-size:12px}.header-nav button{min-height:36px;padding:7px 12px}
+ .hero-inner{display:block;padding-block:31px}.hero-actions{margin-top:20px}
+ .auth-layout{grid-template-columns:1fr;min-height:0}.auth-intro{padding:35px var(--gutter);border-right:0}.auth-intro h1{font-size:clamp(39px,8vw,58px);margin-bottom:10px}.auth-intro .auth-rule{display:none}.auth-intro .muted{font-size:14px;margin-bottom:0}.auth-form{padding:35px var(--gutter) 50px;align-items:flex-start}.auth-form .login{width:100%}
+ .content{padding-block:24px 48px}.stats{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:20px}.stat{padding:13px 12px;border-bottom:1px solid var(--line)}.stat:nth-child(odd){padding-left:0}.stat:nth-child(even){border-right:0}.stat:last-child{border-bottom:0}.stat:nth-last-child(2):nth-child(odd){border-bottom:0}.stat strong{font-size:20px}
+ .toolbar{display:block}.filter-controls{margin-top:16px}.filter-controls>div,.filter-controls .search-field{min-width:0;flex:1}.filter-controls>div:first-child{flex:1.2}
+ .table,.table tbody{display:block}.table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 16px;border-block-end:1px solid var(--line);padding:16px 0}
+ .table td{padding:0!important;border:0!important;min-width:0}.table td:first-child{width:auto;grid-column:1/-1}.table td[data-label]:not([data-label=Open]):not([data-label=Project])::before{content:attr(data-label);display:block;font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px}.table td[data-label=Open]{display:none}.table tr:hover td{background:none}.table .project-title{font-size:17px}.table td[colspan]{grid-column:1/-1}
+ .workspace{display:flex;flex-direction:column}.workspace>aside,.workspace>section{width:100%}.workspace>aside{order:-1}.side-panel{display:block}.photos,.workspace .photos{columns:2;column-gap:14px}.photo{margin-bottom:12px}.photo .actions{gap:9px}.photo img{max-height:480px}
+ .delivery-band{align-items:flex-start}.downloads{justify-content:flex-start}.project-details{padding:18px}.create-panel .form-grid{grid-template-columns:1fr}.footer-contact{text-align:left}
+}
+@media(max-width:420px){.header-label{display:none}.photos,.workspace .photos{columns:1}.photo img{max-height:580px}.filter-controls{display:grid;grid-template-columns:1fr}.gallery-card{min-height:150px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 `;
 export const script=String.raw`
 'use strict';
@@ -15,87 +227,230 @@ const money=v=>typeof v==='number'?new Intl.NumberFormat('en-US',{style:'currenc
 const day=v=>v?new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'America/New_York'}).format(new Date(v)):'Not set';
 const state=g=>g.available?'Ready for delivery':g.state==='revoked'?'Revoked':g.expires_at&&g.expires_at<Date.now()?'Expired':g.state==='released'?'Temporarily unavailable':g.state==='ready'?'Awaiting verified payment':'Preparing your gallery';
 function clear(...nodes){main.replaceChildren(...nodes.flat());main.setAttribute('aria-busy','false');window.scrollTo(0,0)}
+const frame=(...children)=>el('div',{class:'frame content'},children);
+function hero(kicker,title,description='',actions=[]){
+ return el('section',{class:'page-hero'},el('div',{class:'frame hero-inner'},el('div',{},el('p',{class:'kicker'},kicker),el('h1',{},title),description?el('p',{class:'muted'},description):null),actions.length?el('div',{class:'hero-actions'},actions):null))
+}
+function authPage(content,back=null){
+ const studio=role==='admin';
+ clear(el('div',{class:'auth-layout'},el('section',{class:'auth-intro'},el('p',{class:'kicker'},studio?'PRIVATE / STUDIO MANAGEMENT':'PRIVATE / CLIENT GALLERIES'),el('h1',{},studio?'Your studio, in one place.':'Your photographs.'),el('div',{class:'auth-rule','aria-hidden':'true'}),el('p',{class:'muted'},studio?'Manage projects, delivery and private galleries.':'A private space to view, select and download your photographs.')),el('section',{class:'auth-form'},back?el('div',{class:'auth-back'},back):null,content)))
+}
+function stat(label,value){return el('div',{class:'stat'},el('small',{},label),el('strong',{class:String(value).length>18?'small-value':''},value))}
+const stats=(...items)=>el('div',{class:'stats'},items);
+function pill(value){const mood=/^(Delivered|Released|Ready for delivery|Available)$/.test(value)?'status-good':/^(Awaiting|Preparing|Access on hold|Temporarily)/.test(value)?'status-wait':/^(Expired|Revoked|Deletion pending)$/.test(value)?'status-alert':'';
+ return el('span',{class:'status-pill '+mood},value)
+}
+const empty=(heading,description)=>el('div',{class:'empty'},el('h3',{},heading),el('p',{},description));
 async function api(path,method='GET',data){const opts={method,credentials:'same-origin',cache:'no-store'};if(data instanceof FormData)opts.body=data;else if(data!==undefined){opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(data)}
  const r=await fetch('/api'+path,opts),ret=await r.json().catch(()=>({error:'Service unavailable'}));if(!r.ok)throw Error(ret.error||'Request failed');return ret}
 function login(forceEmail=false){logout.classList.add('hidden');
  if(role==='admin'&&!forceEmail&&pinAvailable)return pinLogin();
  const status=notice(),email=el('input',{type:'email',name:'email',id:'email',autocomplete:'email',required:'',placeholder:'you@example.com'}),submit=el('button',{type:'submit',class:'full'},'Send secure code');
  const form=el('form',{onsubmit:async e=>{e.preventDefault();submit.disabled=true;status.textContent='Sending…';try{const res=await api('/sign-in','POST',{email:email.value});challenge=res.challenge;verifyView(email.value)}catch(err){status.textContent=err.message;status.classList.add('error');submit.disabled=false}}},el('label',{for:'email'},'Email address'),email,submit,status);
- clear(el('section',{class:'login'},el('p',{class:'kicker'},role==='admin'?'STUDIO / PRIVATE ACCESS':'YOUR PRIVATE CLIENT SPACE'),el('h1',{},'Welcome.'),el('p',{class:'muted'},'Enter the email address associated with your '+(role==='admin'?'studio account.':'project. We’ll send you a secure sign-in code.') ),form,role==='admin'&&pinAvailable?button('Use permanent PIN',pinLogin,'secondary full'):null,el('p',{class:'muted'},'Need help? ',link('Contact us','mailto:inquiry@longislandphotoco.com',''))))}
+ authPage(el('section',{class:'login'},el('p',{class:'kicker'},'SECURE SIGN IN'),el('h2',{},'Sign in.'),el('p',{class:'muted'},'Enter your '+(role==='admin'?'studio email address.':'project email address. We’ll send you a secure sign-in code.') ),form,role==='admin'&&pinAvailable?button('Use permanent PIN',pinLogin,'secondary full'):null,el('p',{class:'help'},'Need help? ',link('Contact us','mailto:inquiry@longislandphotoco.com',''))))}
 function pinField(id,autocomplete){return el('input',{id,name:id,type:'password',inputmode:'numeric',autocomplete,pattern:'[0-9]{8}',maxlength:8,minlength:8,required:''})}
 function pinLogin(){logout.classList.add('hidden');const status=notice(),email=el('input',{type:'email',name:'email',id:'email',autocomplete:'username',required:'',placeholder:'you@example.com'}),pin=pinField('pin','current-password'),submit=el('button',{type:'submit',class:'full'},'Sign in');
  const form=el('form',{onsubmit:async e=>{e.preventDefault();submit.disabled=true;try{await api('/admin-pin/login','POST',{email:email.value,pin:pin.value});pin.value='';await home()}catch(err){pin.value='';status.textContent=err.message;status.classList.add('error');submit.disabled=false}}},el('label',{for:'email'},'Studio email'),email,el('label',{for:'pin'},'Eight-digit PIN'),pin,submit,status);
- clear(el('section',{class:'login'},el('p',{class:'kicker'},'STUDIO / PRIVATE ACCESS'),el('h1',{},'Welcome back.'),el('p',{class:'muted'},'Sign in using your permanent PIN on this trusted browser.'),form,button('Use an email code instead',()=>login(true),'secondary full')))}
+ authPage(el('section',{class:'login'},el('p',{class:'kicker'},'TRUSTED BROWSER'),el('h2',{},'Welcome back.'),el('p',{class:'muted'},'Sign in using your permanent PIN on this trusted browser.'),form,button('Use an email code instead',()=>login(true),'secondary full')))}
 function verifyView(addr){let activeChallenge=challenge;const status=notice(),code=el('input',{id:'code',name:'code',inputmode:'numeric',autocomplete:'one-time-code',pattern:'[0-9]{6}',maxlength:6,required:'',placeholder:'000000'}),submit=el('button',{type:'submit',class:'full'},'Sign in'),trust=el('input',{type:'checkbox',id:'trust-browser',class:'trust-check'});
  const resend=button('Resend email code',async()=>{resend.disabled=submit.disabled=true;status.classList.remove('error');status.textContent='Requesting a new code…';try{const res=await api('/sign-in','POST',{email:addr,previous_challenge:activeChallenge});activeChallenge=res.challenge;code.value='';status.textContent='A new code has been requested. Use the newest email.';code.focus()}catch(err){status.textContent=err.message;status.classList.add('error')}finally{resend.disabled=submit.disabled=false}},'secondary full');
  const form=el('form',{onsubmit:async e=>{e.preventDefault();resend.disabled=submit.disabled=true;status.classList.remove('error');try{await api('/verify','POST',{challenge:activeChallenge,code:code.value,...(role==='admin'?{trust:trust.checked}:{})});if(role==='admin')pinAvailable=(await api('/session')).pin_available;await home()}catch(err){status.textContent=err.message;status.classList.add('error');resend.disabled=submit.disabled=false}}},el('label',{for:'code'},'Six-digit code'),code,role==='admin'?el('label',{for:'trust-browser',class:'trust-label'},trust,' Trust this browser for 30 days'):null,submit,status);
- clear(el('section',{class:'login'},el('p',{class:'kicker'},'PRIVATE ACCESS'),el('h1',{},'Check your email.'),el('p',{class:'muted'},'If '+addr+' has access, your code was requested immediately. It expires in 10 minutes. Check Spam or Junk if it has not arrived.'),form,resend,button('Use a different email',()=>login(true),'secondary full')));code.focus()}
+ authPage(el('section',{class:'login'},el('p',{class:'kicker'},'EMAIL VERIFICATION'),el('h2',{},'Check your email.'),el('p',{class:'muted'},'If '+addr+' has access, your sign-in code is on its way. It expires in 10 minutes. Check Spam or Junk if needed.'),form,resend,button('Use a different email',()=>login(true),'text-button full')));code.focus()}
 async function pinSetup(){
  const info=await api('/session'),status=notice();
  const back=button('Back to galleries',adminHome,'secondary');
  if(!info.pin_setup_allowed){
-  clear(back,el('section',{class:'login'},el('h1',{},'PIN security.'),el('p',{},'For your protection, setting or changing your permanent PIN requires a fresh email verification code.'),button('Verify by email',async()=>{try{await api('/sign-out','POST',{});login(true)}catch(e){status.textContent=e.message}},'full'),status));return;
+  authPage(el('section',{class:'login'},el('h2',{},'PIN security.'),el('p',{},'For your protection, setting or changing your permanent PIN requires a fresh email verification code.'),button('Verify by email',async()=>{try{await api('/sign-out','POST',{});login(true)}catch(e){status.textContent=e.message}},'full'),status),back);return;
  }
  const pin=pinField('new-pin','new-password'),confirmPin=pinField('confirm-pin','new-password'),submit=el('button',{type:'submit',class:'full'},'Save permanent PIN');
- const form=el('form',{onsubmit:async e=>{e.preventDefault();if(pin.value!==confirmPin.value){status.textContent='PINs must match.';status.classList.add('error');return}submit.disabled=true;try{await api('/admin-pin/setup','POST',{pin:pin.value,confirm_pin:confirmPin.value});pin.value=confirmPin.value='';pinAvailable=true;clear(back,el('section',{class:'login'},el('h1',{},'PIN saved.'),el('p',{},'This browser is trusted for 30 days. You can now use your studio email and permanent PIN to sign in.'),el('p',{class:'muted'},'Changing the PIN invalidates previously trusted browsers. Use an email code any time to regain access.')))}catch(err){pin.value=confirmPin.value='';status.textContent=err.message;status.classList.add('error');submit.disabled=false}}},el('label',{for:'new-pin'},'Eight-digit PIN'),pin,el('label',{for:'confirm-pin'},'Confirm PIN'),confirmPin,submit,status);
- clear(back,el('section',{class:'login'},el('h1',{},info.pin_configured?'Change your PIN.':'Set your PIN.'),el('p',{class:'muted'},'Use an eight-digit PIN that you have not shared. Saving a PIN trusts this browser for 30 days and invalidates any previous PIN devices.'),form))
+ const form=el('form',{onsubmit:async e=>{e.preventDefault();if(pin.value!==confirmPin.value){status.textContent='PINs must match.';status.classList.add('error');return}submit.disabled=true;try{await api('/admin-pin/setup','POST',{pin:pin.value,confirm_pin:confirmPin.value});pin.value=confirmPin.value='';pinAvailable=true;authPage(el('section',{class:'login'},el('h2',{},'PIN saved.'),el('p',{},'This browser is trusted for 30 days. You can now use your studio email and permanent PIN to sign in.'),el('p',{class:'muted'},'Changing the PIN invalidates previously trusted browsers. Use an email code any time to regain access.')),back)}catch(err){pin.value=confirmPin.value='';status.textContent=err.message;status.classList.add('error');submit.disabled=false}}},el('label',{for:'new-pin'},'Eight-digit PIN'),pin,el('label',{for:'confirm-pin'},'Confirm PIN'),confirmPin,submit,status);
+ authPage(el('section',{class:'login'},el('h2',{},info.pin_configured?'Change your PIN.':'Set your PIN.'),el('p',{class:'muted'},'Use an eight-digit PIN that you have not shared. Saving a PIN trusts this browser for 30 days and invalidates any previous PIN devices.'),form),back)
 }
-async function home(){logout.classList.remove('hidden');try{if(role==='admin')await adminHome();else{const id=new URL(location.href).searchParams.get('gallery');if(id)await clientGallery(id);else await clientHome()}}catch(e){clear(el('h1',{},'Portal unavailable'),notice(e.message,true),button('Try again',home,'secondary'))}}
-logout.onclick=async()=>{try{await api('/sign-out','POST',{});history.replaceState(null,'','/');if(role==='admin')pinAvailable=(await api('/session')).pin_available;login()}catch(e){alert(e.message)}};
+async function home(){logout.classList.remove('hidden');try{if(role==='admin')await adminHome();else{const id=new URL(location.href).searchParams.get('gallery');if(id)await clientGallery(id);else await clientHome()}}catch(e){clear(hero('PRIVATE ACCESS','Portal unavailable.'),frame(notice(e.message,true),button('Try again',home,'secondary')))}}
+logout.onclick=async()=>{try{await api('/sign-out','POST',{});history.replaceState(null,'','/');if(role==='admin'){adminFilter='active';adminQuery=''}if(role==='admin')pinAvailable=(await api('/session')).pin_available;login()}catch(e){alert(e.message)}};
 function setGallery(id){history.replaceState(null,'','/?gallery='+encodeURIComponent(id))}
-function galleryCard(g,open){return button('',()=>open(g.id),'gallery-card')}
-async function clientHome(){history.replaceState(null,'','/');const {galleries}=await api('/galleries');
- const cards=galleries.map(g=>el('button',{class:'gallery-card',onclick:()=>clientGallery(g.id)},el('span',{class:'label'},state(g)),el('h3',{},g.title),el('p',{},'View project and photographs')));
- clear(el('p',{class:'kicker'},'CLIENT / PROJECTS'),el('h1',{},'Your projects.'),el('p',{class:'muted'},'View your session, project details and private photographs.'),el('div',{class:'project-grid'},cards.length?cards:el('p',{},'No galleries are available yet.')))}
-function stat(label,value){return el('div',{class:'stat'},el('small',{},label),el('strong',{},value))}
-function showPhoto(url,name){const d=el('dialog',{},button('Close',()=>d.close(),'quiet view-close'),el('img',{src:url,alt:name}));d.addEventListener('close',()=>d.remove());document.body.append(d);d.showModal()}
-async function clientGallery(id){setGallery(id);current=id;const {gallery:g,details,photos}=await api('/galleries/'+id);
- const h=[button('All projects',clientHome,'secondary'),el('div',{class:'section'},el('p',{class:'kicker'},g.test?'TEST GALLERY / PRIVATE':'YOUR SESSION / PRIVATE'),el('h1',{},'Welcome, '+g.client_name+'.'),el('p',{class:'muted'},g.title))];
- const cards=[stat('Project status',state(g))];if(details){cards.push(stat('Final price',money(details.total)),stat('Total received',money(details.received)),stat('Balance due',typeof details.total==='number'&&typeof details.received==='number'?money(Math.max(0,details.total-details.received)):'Not finalized'));}h.push(el('div',{class:'project-grid'},cards));
- if(details){const links=[];if(details.invoice)links.push(link('View Stripe invoice',details.invoice,'button secondary'));if(details.agreement)links.push(link('View signed agreement',details.agreement,'button secondary'));h.push(el('section',{class:'panel section'},el('h2',{},'Session details'),el('p',{},'Session date: '+day(details.date)+' · Contract: '+(details.contract||'Pending')),el('div',{class:'actions'},links)))}
- if(!g.available){h.push(el('section',{class:'panel section'},el('h2',{},'Your gallery'),notice(g.expires_at&&g.expires_at<Date.now()?'Gallery access has expired. Contact us if you need another copy.':'Your images will appear here when the gallery is ready and your final payment has been verified.')));clear(h);return}
- const root='/api/galleries/'+g.id, downloads=[];
- for(const type of ['original','web'])for(let part=1;part<=Math.ceil(photos.length/40);part++)downloads.push(link((type==='original'?'Full resolution':'Web resolution')+(photos.length>40?' · Part '+part:' ZIP'),root+'/download/'+type+'/'+part,'button download-part'+(type==='web'?' secondary':'')));
- const tiles=photos.map(p=>{const web=root+'/photos/'+p.id+'/web',orig=root+'/photos/'+p.id+'/original';let selected=!!p.favorite;
- const fav=button(selected?'Selected':'Favorite',async()=>{fav.disabled=true;try{await api('/galleries/'+g.id+'/photos/'+p.id+'/favorite','POST',{favorite:!selected});selected=!selected;fav.textContent=selected?'Selected':'Favorite';fav.setAttribute('aria-pressed',String(selected))}catch(e){alert(e.message)}finally{fav.disabled=false}},'secondary');fav.setAttribute('aria-pressed',String(selected));
- const img=el('img',{src:web,alt:p.filename,loading:'lazy',decoding:'async',onclick:()=>showPhoto(web,p.filename),tabindex:0,onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();showPhoto(web,p.filename)}}});
- return el('article',{class:'photo'},img,el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),el('div',{class:'actions'},link('Full res',orig,'button secondary'),link('Web',web+'?download=1','button secondary'),fav)))});
- h.push(el('section',{class:'section'},el('div',{class:'row'},el('h2',{},'Your gallery'),el('p',{class:'muted'},photos.length+' photographs · Available until '+day(g.expires_at))),el('div',{class:'actions'},downloads),el('p',{class:'muted section'},'Download and keep a personal backup before access expires.'),el('div',{class:'photos'},tiles)));clear(h)}
+function safeNavigate(fn){return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>alert(e.message))}
+async function clientHome(){
+ history.replaceState(null,'','/');
+ const {galleries}=await api('/galleries');
+ const cards=galleries.map(g=>el('button',{type:'button',class:'gallery-card',onclick:safeNavigate(()=>clientGallery(g.id))},
+  el('div',{},pill(g.available?'Available':state(g)),el('h3',{},g.title),el('p',{class:'muted'},g.available?'Available until '+day(g.expires_at):'Project details and delivery status')),
+  el('span',{class:'card-action'},'Open project',el('span',{'aria-hidden':'true'},'→'))));
+ clear(hero('CLIENT / PRIVATE GALLERIES','Your projects.','Everything for your session, in one private place.'),
+  frame(el('div',{class:'toolbar'},el('h2',{},'Your galleries'),el('p',{class:'muted'},galleries.length+' '+(galleries.length===1?'project':'projects'))),
+   cards.length?el('div',{class:'gallery-grid'},cards):empty('No galleries yet.','Your photographs and project information will appear here once your gallery has been created.')))
+}
+function showPhoto(url,name){
+ const d=el('dialog',{'aria-label':'Photograph preview'},el('div',{class:'lightbox-toolbar'},el('span',{},name),button('Close',()=>d.close(),'quiet')),el('img',{src:url,alt:name}));
+ d.addEventListener('close',()=>d.remove());d.addEventListener('click',e=>{if(e.target===d)d.close()});document.body.append(d);d.showModal()
+}
+function photoPreview(url,name){
+ return el('button',{type:'button',class:'photo-preview','aria-label':'View '+name,onclick:()=>showPhoto(url,name)},el('img',{src:url,alt:name,loading:'lazy',decoding:'async'}))
+}
+function clientDetails(details,expanded){
+ if(!details)return null;
+ const balance=typeof details.total==='number'&&typeof details.received==='number'?money(Math.max(0,details.total-details.received)):'Not finalized';
+ const links=[];if(details.invoice)links.push(link('View Stripe invoice',details.invoice,'button secondary'));if(details.agreement)links.push(link('View signed agreement',details.agreement,'button secondary'));
+ return el('details',{class:'disclosure project-details',open:expanded?'':null},
+  el('summary',{},'Session & payment details'),
+  el('div',{class:'disclosure-body'},el('p',{class:'muted'},'Session date: '+day(details.date)+' · Contract: '+(details.contract||'Pending')),
+   stats(stat('Final price',money(details.total)),stat('Total received',money(details.received)),stat('Balance due',balance)),
+   links.length?el('div',{class:'actions'},links):null))
+}
+function downloadControls(root,count){
+ const parts=Math.ceil(count/40);if(!parts)return null;
+ const groups=['original','web'].map(type=>{
+  const name=type==='original'?'Full resolution':'Web resolution';
+  if(parts===1)return link('Download '+name.toLowerCase(),root+'/download/'+type+'/1','button '+(type==='web'?'secondary':''));
+  return el('details',{class:'download-group'},el('summary',{},name+' · '+parts+' parts'),el('div',{class:'actions'},Array.from({length:parts},(_,i)=>link('Part '+(i+1),root+'/download/'+type+'/'+(i+1),'button secondary'))))
+ });
+ return el('div',{class:'downloads'},groups)
+}
+async function clientGallery(id){
+ setGallery(id);current=id;
+ const {gallery:g,details,photos}=await api('/galleries/'+id);
+ const head=hero(g.test?'TEST / PRIVATE GALLERY':'CLIENT / PRIVATE GALLERY',g.title,'Welcome, '+g.client_name+'.',[button('All projects',safeNavigate(clientHome),'secondary')]);
+ if(!g.available){
+  const expired=g.expires_at&&g.expires_at<=Date.now();
+  clear(head,frame(el('section',{class:'delivery-band'},el('div',{},pill(state(g)),el('h2',{},expired?'Gallery access has expired.':'Your gallery is not available yet.'),
+   el('p',{class:'muted'},expired?'Contact us if you need another copy.':'Your photographs will appear here when your gallery is ready and final payment has been verified.')),link('Contact us','mailto:inquiry@longislandphotoco.com','button secondary')),
+   clientDetails(details,true)));
+  return
+ }
+ const root='/api/galleries/'+g.id,list=el('div',{class:'photos'}),visible=el('p',{class:'count','aria-live':'polite'}),noFavorites=empty('No favorites selected.','Select Favorite below the photographs you want to save to this list.');
+ let favoritesOnly=false;
+ const entries=[];
+ const filter=button('Show favorites',()=>{favoritesOnly=!favoritesOnly;refresh()},'secondary');
+ function refresh(){
+  const chosen=entries.filter(e=>e.selected).length;
+  filter.textContent=favoritesOnly?'Show all photographs':'Show favorites ('+chosen+')';
+  filter.setAttribute('aria-pressed',String(favoritesOnly));
+  entries.forEach(e=>e.tile.classList.toggle('hidden',favoritesOnly&&!e.selected));
+  noFavorites.classList.toggle('hidden',!favoritesOnly||chosen>0);
+  visible.textContent=(favoritesOnly?chosen:photos.length)+' '+((favoritesOnly?chosen:photos.length)===1?'photograph':'photographs');
+ }
+ for(const p of photos){
+  const web=root+'/photos/'+p.id+'/web',orig=root+'/photos/'+p.id+'/original',entry={selected:!!p.favorite,tile:null};
+  const fav=button(entry.selected?'Selected':'Favorite',async()=>{
+   fav.disabled=true;try{await api('/galleries/'+g.id+'/photos/'+p.id+'/favorite','POST',{favorite:!entry.selected});entry.selected=!entry.selected;fav.textContent=entry.selected?'Selected':'Favorite';fav.setAttribute('aria-pressed',String(entry.selected));refresh()}catch(e){alert(e.message)}finally{fav.disabled=false}
+  },'text-button');
+  fav.setAttribute('aria-pressed',String(entry.selected));
+  entry.tile=el('article',{class:'photo'},photoPreview(web,p.filename),el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),el('div',{class:'actions'},link('Full res',orig,'button secondary'),link('Web',web+'?download=1','button secondary'),fav)));
+  entries.push(entry);list.append(entry.tile)
+ }
+ const gallery=el('section',{},el('div',{class:'toolbar gallery-head'},el('div',{},el('h2',{},'Your photographs'),visible),photos.length?filter:null),photos.length?list:empty('No photographs yet.','This gallery does not contain any images.'),noFavorites);
+ refresh();
+ clear(head,frame(el('section',{class:'delivery-band'},el('div',{},pill('Available'),el('p',{},'Access through '+day(g.expires_at)),el('p',{class:'muted'},'Download your files and keep a personal backup.')),downloadControls(root,photos.length)),
+  clientDetails(details,false),gallery))
+}
 const bytes=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n+' B'};
 const adminStatus=g=>g.deleting_at?'Deletion pending':g.archived_at?'Archived':g.state==='revoked'?'Revoked':g.state==='draft'?'Draft':g.expires_at&&g.expires_at<=Date.now()?'Expired':g.state==='ready'?'Awaiting payment':g.available?(g.notified_at?'Delivered':'Released'):'Access on hold';
 const filters=[['active','Active galleries'],['all','All galleries'],['Draft','Draft'],['Awaiting payment','Awaiting payment'],['Delivered','Delivered'],['Released','Released'],['Expired','Expired'],['Archived','Archived'],['Revoked','Revoked'],['Access on hold','Access on hold'],['Deletion pending','Deletion pending']];
-async function adminHome(){history.replaceState(null,'','/');const {galleries,storage}=await api('/galleries');const status=notice(),projectSelect=el('select',{id:'project'},el('option',{value:''},'Select a confirmed Notion project')),load=button('Load Notion projects',async()=>{load.disabled=true;status.textContent='Loading projects…';try{const {projects}=await api('/projects');projectSelect.replaceChildren(el('option',{value:''},'Select a confirmed Notion project'),...projects.map(p=>el('option',{value:p.id},p.title+' — '+p.client_name)));status.textContent=projects.length?'':'No confirmed projects found.'}catch(e){status.textContent=e.message}finally{load.disabled=false}},'secondary');
- const create=button('Create gallery',async()=>{if(!projectSelect.value){status.textContent='Select a project first.';return}try{const r=await api('/galleries','POST',{project_id:projectSelect.value});await adminGallery(r.id)}catch(e){status.textContent=e.message}});
- const test=button('Create isolated test gallery',async()=>{try{const r=await api('/galleries','POST',{test:true});await adminGallery(r.id)}catch(e){status.textContent=e.message}},'secondary');
- const filter=el('select',{id:'gallery-filter','aria-label':'Filter galleries'},filters.map(([value,label])=>el('option',{value},label))),tbody=el('tbody'),count=el('p',{class:'muted'});filter.value='active';
- const render=()=>{const selected=filter.value||'active',shown=galleries.filter(g=>selected==='all'||(selected==='active'?!g.archived_at&&!g.deleting_at:adminStatus(g)===selected));count.textContent=shown.length+' of '+galleries.length+' galleries';const rows=shown.map(g=>el('tr',{},el('td',{},button(g.title,()=>adminGallery(g.id),'secondary')),el('td',{},g.client_name),el('td',{},g.photo_count),el('td',{},bytes(g.storage_bytes)),el('td',{},el('span',{class:'status-pill '+(g.deleting_at?'status-alert':'')},adminStatus(g))),el('td',{},day(g.expires_at))));tbody.replaceChildren(...(rows.length?rows:[el('tr',{},el('td',{colspan:6},'No galleries match this filter.'))]))};
- filter.addEventListener('change',render);render();
+let adminFilter='active',adminQuery='';
+async function adminHome(){
+ history.replaceState(null,'','/');
+ const {galleries,storage}=await api('/galleries');
+ const status=notice(),projectSelect=el('select',{id:'project'},el('option',{value:''},'Select a confirmed Notion project'));
+ const load=button('Load Notion projects',async()=>{
+  load.disabled=true;status.textContent='Loading projects…';
+  try{const {projects}=await api('/projects');projectSelect.replaceChildren(el('option',{value:''},'Select a confirmed Notion project'),...projects.map(p=>el('option',{value:p.id},p.title+' — '+p.client_name)));status.textContent=projects.length?'':'No confirmed projects found.'}
+  catch(e){status.textContent=e.message}finally{load.disabled=false}
+ },'secondary');
+ const create=button('Create gallery',async()=>{
+  if(!projectSelect.value){status.textContent='Select a project first.';return}
+  create.disabled=true;try{const r=await api('/galleries','POST',{project_id:projectSelect.value});await adminGallery(r.id)}catch(e){status.textContent=e.message;create.disabled=false}
+ });
+ const test=button('Create isolated test gallery',async()=>{
+  test.disabled=true;try{const r=await api('/galleries','POST',{test:true});await adminGallery(r.id)}catch(e){status.textContent=e.message;test.disabled=false}
+ },'secondary');
+ const newGallery=el('details',{class:'disclosure create-panel'},el('summary',{},'Create a new gallery'),el('div',{class:'disclosure-body'},
+  el('p',{class:'muted'},'Select a confirmed project from Notion, then upload final images.'),
+  el('div',{class:'form-grid'},el('div',{},el('label',{for:'project'},'Notion project'),projectSelect),load),
+  el('div',{class:'actions'},create,test),status));
+ const filter=el('select',{id:'gallery-filter','aria-label':'Filter galleries'},filters.map(([value,label])=>el('option',{value},label))),search=el('input',{id:'gallery-search',type:'search',placeholder:'Search projects or clients',autocomplete:'off'}),tbody=el('tbody'),count=el('p',{class:'count','aria-live':'polite'});
+ filter.value=adminFilter;search.value=adminQuery;
+ const render=()=>{
+  adminFilter=filter.value||'active';adminQuery=search.value||'';const q=adminQuery.toLowerCase().trim();
+  const shown=galleries.filter(g=>(adminFilter==='all'||(adminFilter==='active'?!g.archived_at&&!g.deleting_at:adminStatus(g)===adminFilter))&&(!q||[g.title,g.client_name,g.client_email].some(v=>String(v||'').toLowerCase().includes(q))));
+  count.textContent=shown.length+' of '+galleries.length+' galleries';
+  const rows=shown.map(g=>{
+   const open=safeNavigate(()=>adminGallery(g.id)),title=button(g.title,open,'project-title'),arrow=button('→',open,'table-open');arrow.setAttribute('aria-label','Open '+g.title);
+   return el('tr',{},el('td',{'data-label':'Project'},title,el('p',{class:'project-sub'},g.client_name+(g.test?' · Isolated test':''))),
+     el('td',{'data-label':'Status'},pill(adminStatus(g))),el('td',{'data-label':'Photos'},g.photo_count),el('td',{'data-label':'Storage'},bytes(g.storage_bytes)),el('td',{'data-label':'Expires'},day(g.expires_at)),el('td',{'data-label':'Open'},arrow))
+  });
+  tbody.replaceChildren(...(rows.length?rows:[el('tr',{},el('td',{colspan:6},empty(galleries.length?'No matching galleries.':'No galleries yet.',galleries.length?'Try a different filter or search.':'Create a gallery using a confirmed Notion project.')))]))
+ };
+ filter.addEventListener('change',render);search.addEventListener('input',render);render();
  const totals=storage||{bytes:galleries.reduce((n,g)=>n+(g.storage_bytes||0),0),photos:galleries.reduce((n,g)=>n+(g.photo_count||0),0),archived:galleries.filter(g=>g.archived_at).length};
- clear(el('p',{class:'kicker'},'STUDIO / GALLERIES'),el('div',{class:'row'},el('h1',{},'Gallery management.'),button('PIN settings',()=>pinSetup().catch(e=>alert(e.message)),'secondary')),el('p',{class:'muted'},'Manage your client galleries, access and private storage.'),el('div',{class:'project-grid'},stat('Galleries',galleries.length),stat('Stored photos',totals.photos),stat('Gallery storage',bytes(totals.bytes)),stat('Archived galleries',totals.archived)),el('p',{class:'muted section'},'Storage includes original and web-size copies recorded by the portal, including archives and tests. It is not the account-wide Cloudflare billing total.'),el('section',{class:'panel'},el('div',{class:'row'},el('h2',{},'Galleries'),el('div',{class:'gallery-filter'},el('label',{for:'gallery-filter'},'Show'),filter)),count,el('div',{class:'table-wrap'},el('table',{class:'table'},el('thead',{},el('tr',{},['Project','Client','Photos','Storage','Status','Expires'].map(x=>el('th',{},x)))),tbody))),el('section',{class:'panel'},el('h2',{},'New gallery'),load,el('div',{class:'section'},projectSelect),el('div',{class:'actions section'},create,test),status))}
+ const newButton=button('New gallery',()=>{newGallery.open=true;newGallery.scrollIntoView({block:'start'});load.focus()},'inverse');
+ clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
+  frame(stats(stat('Galleries',galleries.length),stat('Stored photos',totals.photos),stat('Gallery storage',bytes(totals.bytes)),stat('Archived',totals.archived)),
+   el('p',{class:'storage-note'},'Tracked portal storage includes originals, web-size copies, archives and tests; not the account-wide R2 bill.'),
+   newGallery,
+   el('section',{},el('div',{class:'toolbar'},el('h2',{},'Galleries'),el('div',{class:'filter-controls'},el('div',{class:'search-field'},el('label',{for:'gallery-search'},'Search'),search),el('div',{},el('label',{for:'gallery-filter'},'Status'),filter))),count,
+    el('table',{class:'table'},el('thead',{},el('tr',{},['Project / client','Status','Photos','Storage','Expires','Open'].map(x=>el('th',{scope:'col'},x)))),tbody))))
+}
 const CRC_TABLE=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0});
 async function crc(blob){const reader=blob.stream().getReader();let c=0xffffffff;for(;;){const {done,value}=await reader.read();if(done)break;for(const v of value)c=CRC_TABLE[(c^v)&255]^(c>>>8)}return(c^0xffffffff)>>>0}
 async function resize(file){const bitmap=await createImageBitmap(file);try{const scale=Math.min(1,2048/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Unable to create web-size image')),'image/jpeg',0.86))}finally{bitmap.close()}}
-async function adminGallery(id){setGallery(id);const {gallery:g,photos,link:clientLink}=await api('/galleries/'+id),status=notice();const h=[button('All galleries',adminHome,'secondary'),el('div',{class:'section'},el('p',{class:'kicker'},g.test?'ISOLATED TEST / STUDIO':'STUDIO / PROJECT'),el('h1',{},g.title),el('p',{class:'muted'},g.client_name+' · '+g.client_email)),el('div',{class:'project-grid'},stat('Status',adminStatus(g)),stat('Photographs',photos.length),stat('Storage',bytes(g.storage_bytes)),stat('Access expires',day(g.expires_at)),stat('Client email',g.notified_at?'Sent':'Not sent'))];
- const upload=el('input',{type:'file',accept:'image/jpeg,.jpeg,.jpg',multiple:'',id:'upload'}),progress=el('progress',{class:'progress hidden',max:1,value:0}),up=button('Upload selected JPEGs',async()=>{const files=Array.from(upload.files);if(!files.length)return;up.disabled=true;progress.classList.remove('hidden');progress.max=files.length;progress.value=0;let done=0;try{for(const f of files){if(f.size>50e6)throw Error(f.name+' exceeds 50 MB. Export a smaller JPEG.');status.textContent='Uploading '+(done+1)+' of '+files.length+': '+f.name;const web=await resize(f),data=new FormData();data.append('original',f);data.append('web',web,'web.jpg');data.append('original_crc',String(await crc(f)));data.append('web_crc',String(await crc(web)));await api('/galleries/'+id+'/upload','POST',data);progress.value=++done;}await adminGallery(id)}catch(e){status.textContent=done+' uploaded. '+e.message;status.classList.add('error');up.disabled=false}},'');
- const ready=button('Mark gallery ready',async()=>{if(!confirm(g.test?'Release this test gallery to the configured test recipient?':'Mark ready in Notion? The gallery will release only after verified payment and live delivery activation.'))return;ready.disabled=true;try{await api('/galleries/'+id+'/ready','POST',{});await adminGallery(id)}catch(e){status.textContent=e.message;ready.disabled=false}},'');
- const recheck=button('Check payment and delivery',async()=>{recheck.disabled=true;try{await api('/galleries/'+id+'/recheck','POST',{});await adminGallery(id)}catch(e){status.textContent=e.message;recheck.disabled=false}},'secondary');
- const revoke=button('Revoke access',async()=>{if(!confirm('Revoke access to this gallery? Files remain in private storage.'))return;try{await api('/galleries/'+id+'/revoke','POST',{});await adminGallery(id)}catch(e){status.textContent=e.message}},'danger');
- const perform=async(action,data={},b=null)=>{if(b)b.disabled=true;try{await api('/galleries/'+id+'/'+action,'POST',data);if(action==='delete')await adminHome();else await adminGallery(id)}catch(e){status.textContent=e.message;status.classList.add('error');if(b)b.disabled=false}};
+async function adminGallery(id,manageOpen=false){
+ setGallery(id);
+ const {gallery:g,photos,link:clientLink}=await api('/galleries/'+id),status=notice(),uploadStatus=notice(),manageStatus=notice();
+ const back=button('All galleries',safeNavigate(adminHome),'secondary');
+ const head=hero(g.test?'STUDIO / ISOLATED TEST':'STUDIO / GALLERY',g.title,g.client_name+' · '+g.client_email,[back]);
+ const summary=stats(stat('Status',adminStatus(g)),stat('Photographs',photos.length),stat('Storage',bytes(g.storage_bytes)),stat('Access expires',day(g.expires_at)),stat('Delivery email',g.notified_at?'Sent':'Not sent'));
+ const upload=el('input',{type:'file',accept:'image/jpeg,.jpeg,.jpg',multiple:'',id:'upload'}),progress=el('progress',{class:'progress hidden',max:1,value:0,'aria-label':'Upload progress'});
+ const up=button('Upload selected JPEGs',async()=>{
+  const files=Array.from(upload.files);if(!files.length){uploadStatus.textContent='Choose JPEG photographs first.';return}
+  up.disabled=true;ready.disabled=true;uploadStatus.classList.remove('error');progress.classList.remove('hidden');progress.max=files.length;progress.value=0;let done=0;
+  try{for(const f of files){if(f.size>50e6)throw Error(f.name+' exceeds 50 MB. Export a smaller JPEG.');uploadStatus.textContent='Uploading '+(done+1)+' of '+files.length+': '+f.name;const web=await resize(f),data=new FormData();data.append('original',f);data.append('web',web,'web.jpg');data.append('original_crc',String(await crc(f)));data.append('web_crc',String(await crc(web)));await api('/galleries/'+id+'/upload','POST',data);progress.value=++done;}await adminGallery(id)}
+  catch(e){uploadStatus.textContent=done+' uploaded. '+e.message;uploadStatus.classList.add('error');up.disabled=false;ready.disabled=!photos.length&&!done}
+ });
+ const ready=button('Mark gallery ready',async()=>{
+  if(!confirm(g.test?'Release this test gallery to the configured test recipient?':'Mark ready in Notion? The gallery will release only after verified payment and live delivery activation.'))return;
+  ready.disabled=true;try{await api('/galleries/'+id+'/ready','POST',{});await adminGallery(id)}catch(e){status.textContent=e.message;status.classList.add('error');ready.disabled=false}
+ });
+ ready.disabled=!photos.length;
+ const recheck=button('Check payment & delivery',async()=>{recheck.disabled=true;try{await api('/galleries/'+id+'/recheck','POST',{});await adminGallery(id)}catch(e){status.textContent=e.message;status.classList.add('error');recheck.disabled=false}},'secondary');
+ const perform=async(action,data={},b=null)=>{
+  if(b)b.disabled=true;
+  try{await api('/galleries/'+id+'/'+action,'POST',data);if(action==='delete')await adminHome();else await adminGallery(id,true)}
+  catch(e){manageStatus.textContent=e.message;manageStatus.classList.add('error');if(b)b.disabled=false}
+ };
+ const revoke=button('Revoke access',()=>{if(confirm('Revoke access to this gallery? Files remain in private storage.'))perform('revoke',{},revoke)},'danger');
  const archive=button('Archive gallery',()=>{if(confirm('Archive this gallery? Client access and reminders will pause, but photographs will stay in private storage.'))perform('archive',{},archive)},'secondary');
  const restore=button('Restore gallery',()=>{if(confirm('Restore this gallery? Client access will still require current payment verification and a valid expiration date.'))perform('restore',{},restore)},'secondary');
  const days=el('input',{type:'number',id:'extend-days',min:1,max:365,step:1,value:30});
- const extend=button('Extend access',()=>{const n=Number(days.value);if(!Number.isInteger(n)||n<1||n>365){status.textContent='Enter between 1 and 365 days.';return;}if(confirm('Add '+n+' days to the later of today or the current expiration? Payment must still be verified.'))perform('extend',{days:n},extend)},'secondary');
- if(!g.archived_at&&!g.deleting_at)h.push(el('section',{class:'panel section'},el('h2',{},'Delivery controls'),g.note?notice(g.note):null,el('p',{class:'muted'},g.test?'This gallery does not use Notion or Stripe and can email only the configured test address.':'Live release requires a matching signed contract, verified paid Stripe invoice, and the live-delivery flag. Marking ready does not approve a balance invoice.'),g.state==='draft'?el('div',{},el('label',{for:'upload'},'Choose final edited JPEGs (max 50 MB each)'),upload,el('p',{class:'muted'},'Web-size copies are generated locally. Up to 500 photos or 2 GB per gallery.'),el('div',{class:'actions'},up,ready),progress):g.state!=='revoked'?el('div',{class:'actions'},recheck,link('Open client portal',clientLink,'button secondary'),revoke):notice('Access revoked. Files remain private.')));
- const lifecycle=el('section',{class:'panel section'},el('h2',{},'Manage access and retention'),g.deleting_at?notice('Deletion is incomplete. Access is locked; retry below to finish.',true):g.archived_at?notice('Archived on '+day(g.archived_at)+'. Client access and reminders are paused.'):el('p',{class:'muted'},'Archive to remove this gallery from the active dashboard and pause client access. Restore to resume the normal eligibility checks.'),!g.deleting_at?el('div',{class:'actions'},g.archived_at||g.state==='revoked'?restore:null,!g.archived_at?archive:null):null,
- !g.archived_at&&!g.deleting_at&&g.state==='released'?el('div',{class:'section'},el('label',{for:'extend-days'},'Additional access days (1–365)'),el('div',{class:'extend-row'},days,extend),el('p',{class:'muted'},'Adds time to the later of today or the existing expiration. The reminder deadline and Notion expiry update after verification.')):null,
- el('p',{class:'muted section'},g.retention_until?'Retain through '+day(g.retention_until)+'. Keep an independent backup; archival does not delete any files.':'Keep an independent backup before permanently deleting any images.'));
+ const extend=button('Extend access',()=>{const n=Number(days.value);if(!Number.isInteger(n)||n<1||n>365){manageStatus.textContent='Enter between 1 and 365 days.';return}if(confirm('Add '+n+' days to the later of today or the current expiration? Payment must still be verified.'))perform('extend',{days:n},extend)},'secondary');
+ const canEdit=!g.archived_at&&!g.deleting_at&&g.state==='draft',openClient=el('a',{class:'button secondary',href:clientLink,rel:'noopener noreferrer',target:'_blank'},'Open client portal');
+ const delivery=el('section',{class:'control-section'},
+  el('p',{class:'kicker'},'01 / DELIVERY'),el('h2',{},'Delivery'),pill(adminStatus(g)),
+  el('p',{class:'muted section'},g.deleting_at?'Deletion is pending. Client access is locked.':g.archived_at?'This gallery is archived. Client access and reminders are paused.':g.state==='revoked'?'Client access is revoked. Your files are still private.':g.test?'Isolated test. Delivery is limited to the configured test email.':g.state==='draft'?'Upload final JPEGs, then mark the gallery ready. Delivery requires verified payment and a signed agreement.':g.notified_at?'The client has received the delivery email. Access remains subject to payment verification.':'Delivery is released automatically after the signed agreement and matching Stripe payment are verified.'),
+  g.note?notice(g.note):null,
+  canEdit?el('div',{},ready,!photos.length?el('p',{class:'muted'},'Upload at least one photograph first.'):null):!g.archived_at&&!g.deleting_at&&g.state!=='revoked'?el('div',{class:'actions'},recheck,openClient):null,status);
+ const lifecycle=el('details',{class:'disclosure control-section',open:manageOpen||g.archived_at||g.deleting_at||g.state==='revoked'?'':null},
+  el('summary',{},el('span',{},el('span',{class:'kicker'},'02 / ACCESS'),el('span',{class:'retention-title'},'Manage access & retention'))));
+ const controls=el('div',{class:'disclosure-body'},
+  g.deleting_at?notice('Deletion is incomplete. Access is locked; retry below to finish.',true):g.archived_at?notice('Archived on '+day(g.archived_at)+'. Client access and reminders are paused.'):el('p',{class:'muted'},'Archive a gallery to suspend access and remove it from the active gallery list. Files are retained.'),
+  !g.deleting_at?el('div',{class:'actions'},g.archived_at||g.state==='revoked'?restore:null,!g.archived_at?archive:null,!g.archived_at&&g.state!=='revoked'&&g.state!=='draft'?revoke:null):null,
+  !g.archived_at&&!g.deleting_at&&g.state==='released'?el('div',{class:'section'},el('label',{for:'extend-days'},'Additional access days (1–365)'),el('div',{class:'extend-row'},days,extend),el('p',{class:'muted'},'Added to the later of today or the current expiration. Notion and the reminder update after verification.')):null,
+  el('p',{class:'muted section'},g.retention_until?'Retain through '+day(g.retention_until)+'. Keep an independent backup; archiving does not delete files.':'Keep an independent backup before permanently deleting any images.'));
  if(g.archived_at||g.deleting_at){
-  const eligible=!g.retention_until||g.retention_until<=Date.now();
-  const typed=el('input',{type:'text',id:'confirm-delete',autocomplete:'off',placeholder:'DELETE'}),backup=el('input',{type:'checkbox',id:'backup-confirmed',class:'trust-check'}),del=button(g.deleting_at?'Retry permanent deletion':'Permanently delete gallery',()=>{if(typed.value!=='DELETE'||!backup.checked){status.textContent='Type DELETE and confirm the independent backup.';return;}if(confirm('Permanently delete this gallery, both image copies and favorites? This cannot be undone.'))perform('delete',{confirm:typed.value,backup_confirmed:backup.checked},del)},'danger');
-  lifecycle.append(el('div',{class:'danger-zone section'},el('h3',{},'Permanent deletion'),eligible?el('div',{},el('p',{},'Removes the gallery and both image versions from storage. The Notion project and payment/contract records remain.'),el('label',{for:'confirm-delete'},'Type DELETE to confirm'),typed,el('label',{for:'backup-confirmed',class:'backup-label'},backup,' I have an independent backup of these photographs.'),del):notice('Deletion is locked until the retention period ends on '+day(g.retention_until)+'.')));
+  const eligible=!g.retention_until||g.retention_until<=Date.now(),typed=el('input',{type:'text',id:'confirm-delete',autocomplete:'off',placeholder:'DELETE'}),backup=el('input',{type:'checkbox',id:'backup-confirmed',class:'trust-check'});
+  const del=button(g.deleting_at?'Retry permanent deletion':'Permanently delete gallery',()=>{if(typed.value!=='DELETE'||!backup.checked){manageStatus.textContent='Type DELETE and confirm the independent backup.';return}if(confirm('Permanently delete this gallery, both image copies and favorites? This cannot be undone.'))perform('delete',{confirm:typed.value,backup_confirmed:backup.checked},del)},'danger');
+  controls.append(el('div',{class:'danger-zone'},el('h3',{},'Permanent deletion'),eligible?el('div',{},el('p',{class:'muted'},'Removes gallery files and favorites. Notion project, payment and contract records remain.'),el('label',{for:'confirm-delete'},'Type DELETE to confirm'),typed,el('label',{for:'backup-confirmed',class:'backup-label'},backup,' I have an independent backup.'),del):notice('Deletion is locked until '+day(g.retention_until)+'.')))
  }
- lifecycle.append(status);h.push(lifecycle);
- const tiles=photos.map(p=>{const url='/api/galleries/'+id+'/photos/'+p.id+'/web';return el('article',{class:'photo'},el('img',{src:url,alt:p.filename,loading:'lazy',onclick:()=>showPhoto(url,p.filename)}),el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),el('p',{class:'muted'},p.favorite?'Favorited by client':'Not selected'),g.state==='draft'&&!g.archived_at&&!g.deleting_at?button('Remove from draft',async()=>{if(!confirm('Remove this draft photo and its copies?'))return;try{await api('/galleries/'+id+'/photos/'+p.id+'/remove','POST',{});await adminGallery(id)}catch(e){alert(e.message)}},'danger'):null))});
- if(!g.deleting_at)h.push(el('section',{class:'section'},el('h2',{},'Images'),el('div',{class:'photos'},tiles)));clear(h)}
-(async()=>{try{const s=await api('/session');if(role==='admin')pinAvailable=!!s.pin_available;if(s.signed_in)await home();else login()}catch(e){clear(el('section',{class:'login'},el('h1',{},'Portal setup.'),notice(e.message,true),button('Try again',()=>location.reload(),'secondary')))}})();
+ controls.append(manageStatus);lifecycle.append(controls);
+ const photoList=el('div',{class:'photos'});
+ for(const p of (g.deleting_at?[]:photos)){const url='/api/galleries/'+id+'/photos/'+p.id+'/web';
+  const remove=button('Remove',async()=>{if(!confirm('Remove this draft photo and its copies?'))return;remove.disabled=true;try{await api('/galleries/'+id+'/photos/'+p.id+'/remove','POST',{});await adminGallery(id)}catch(e){alert(e.message);remove.disabled=false}},'danger');remove.setAttribute('aria-label','Remove '+p.filename);
+  photoList.append(el('article',{class:'photo'},photoPreview(url,p.filename),el('div',{class:'photo-body'},el('p',{class:'photo-name'},p.filename),el('div',{class:'actions'},p.favorite?pill('Favorited'):null,canEdit?remove:null))))
+ }
+ const images=el('section',{},el('div',{class:'toolbar'},el('h2',{},'Photographs'),el('p',{class:'muted'},photos.length+' images')),
+  canEdit?el('div',{class:'upload-box'},el('label',{for:'upload'},'Add final edited JPEGs'),el('p',{class:'muted'},'Up to 50 MB per file, 500 photos or 2 GB per gallery. Web-size copies are generated automatically.'),upload,el('div',{class:'actions'},up),progress,uploadStatus):null,
+  g.deleting_at?empty('Gallery access locked.','Retry permanent deletion to finish the storage cleanup.'):photos.length?photoList:empty('No photographs yet.',canEdit?'Select final edited JPEGs above to begin.':'This gallery does not contain any images.'));
+ clear(head,frame(summary,el('div',{class:'workspace'},images,el('aside',{class:'side-panel'},delivery,lifecycle))))
+}
+
+(async()=>{try{const s=await api('/session');if(role==='admin')pinAvailable=!!s.pin_available;if(s.signed_in)await home();else login()}catch(e){authPage(el('section',{class:'login'},el('h2',{},'Portal setup.'),notice(e.message,true),button('Try again',()=>location.reload(),'secondary')))}})();
 `;
