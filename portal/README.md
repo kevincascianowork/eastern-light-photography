@@ -1,0 +1,46 @@
+# Long Island Photo Co. — private delivery portal
+
+Separate Worker, deployed from branch `client-portal`, project root `portal`. The existing main branch, website Worker, Cal/SignWell workflows, and public contact forms are not modified. Never place credentials, client files, or gallery data in GitHub.
+
+## Deployment (owner)
+
+1. Confirm private R2 bucket `lipc-client-galleries` and D1 database `lipc-client-portal`.
+2. Create a **new** Cloudflare Worker named `lipc-client-portal` from the existing GitHub repo. Select production branch **client-portal**, root directory **portal**. Disable preview builds for this private application.
+3. Set the build command to `npm run build` (Node 24 recommended; tests use node:sqlite). Deploy command: `npx wrangler d1 migrations apply lipc-client-portal --remote && npx wrangler deploy`. If the build token lacks D1 migration permission, have the owner apply the initial SQL in the D1 console or use an authorized Wrangler session; then deploy with `npx wrangler deploy`.
+4. Wrangler config binds DB and GALLERIES, adds the two custom domains and disables workers.dev and previews. Do not attach a domain to R2 itself. No DNS changes on the existing site. Verify both new domains on the Worker Domains tab.
+5. Add the following **runtime** variables/secrets in the NEW Worker Settings, not the existing site's worker.
+
+| Name | Type | Value |
+|---|---|---|
+| PORTAL_ADMIN_EMAIL | Text | The single owner-approved studio email |
+| PORTAL_TEST_EMAIL | Text | Owner's designated test recipient |
+| PORTAL_AUTH_SECRET | Secret | Random 32-byte / 64-hex string (generate locally with openssl rand -hex 32 or password manager). |
+| RESEND_API_KEY | Secret | Sending-only, verified LIPC domain; do not expose |
+| NOTION_TOKEN | Secret | Integration with authorized access and update capability for Shoots & Projects |
+| STRIPE_PORTAL_READ_KEY | Secret | Restricted LIVE read-only Stripe key: Invoices, Invoice Payments, Payment Intents, Charges (plus dependent read permission if required) |
+| PORTAL_DELIVERY_ENABLED | Text | no initially; change to yes only after completing test and verifying final-invoice activation |
+
+Secret values must never be committed or sent through chat. Existing encrypted values in another Worker are not automatically shared. Use a separate restricted key or securely re-enter an existing authorized key. `keep_vars` preserves dashboard-configured text variables across deploys. Live delivery defaults to off when absent.
+
+6. Add Cloudflare Access protection for **admin.longislandphotoco.com only**, allow only the owner's studio email, use one-time PIN, no bypass policies. The admin Worker also independently requires an app sign-in code sent to the owner email; client cookies never authorize admin access. Do not put Cloudflare Access in front of the client hostname.
+7. Confirm runtime bindings DB, GALLERIES, AUTH_LIMIT and scheduled trigger every 15 minutes. Verify no public development or custom-domain access on the R2 bucket.
+
+## Test workflow (zero-dollar, isolated)
+
+- Set only the initial owner/test email, auth secret and Resend secret; keep live flag off. The test never queries Notion or Stripe and never creates a payment.
+- Open the admin hostname and sign in with your authorized email/code. Create isolated test gallery, upload a few non-sensitive JPEGs, mark ready. Only the configured test recipient gets a branded TEST delivery message.
+- Sign into the client hostname with the test email. Check individual original/web downloads, ZIP archives, favorites, mobile layout, expiration, and sign-out.
+- Revoke the test gallery; verify its URLs no longer provide photos. Admin can still inspect private uploaded photos. Do not delete production data.
+- Check that client cookies cannot access admin, direct unauthenticated photo paths return 401, wrong client cannot access another gallery, no gallery is indexed.
+- A real production verification must use a valid project and an already legitimately paid live invoice. Do not create a charge just to test. Do not activate any production release until payment automation has been verified. Run local tests with `npm run build`.
+
+## Delivery workflow
+
+- Select actual confirmed/rescheduled Notion project (never internal tests), then upload edited JPEGs. Browser makes unwatermarked 2048px web-size copies, preserving original file bytes. Drafts may be removed before readiness. Maximum 50MB per original, 500 photos/2GB per gallery. Large galleries are downloadable in ZIP parts of 40 originals/web copies for Free Worker resource limits.
+- Mark ready to write the private portal link and Gallery ready in Notion. This does not approve a balance invoice, alter price, or create a charge. Separate existing invoice automation is still subject to its own approval and configuration.
+- Release requires a signed contract/document, correct Notion project/email, digital-only delivery, not canceled/refunded, actual finalized amount fully received, corresponding live Stripe invoice metadata and amount, a successful matching PaymentIntent/charge with no refund or dispute. Manual out-of-band, split or deposit-only payment scenarios are intentionally held for review. Deposit refunds are governed by the existing accounting/Notion reconciliation; the portal verifies the balance charge, not the initial Cal deposit directly.
+- Scheduler checks ready/released galleries every 15 min, up to 8 per tick; stale verification blocks access after 60 minutes, including after outages. Revoking blocks immediately. Admin can manually recheck. When released clients get branded delivery email, and the Notion project receives delivery and expiry dates, archive-until date, and Delivered stage if it was Shot/Editing. Access expires 90 days after release; send reminder during final seven days.
+- Access uses one-time email code, secure HttpOnly host-only cookies, database-bound authorization, throttling and non-public R2 originals. All media stays private. No signed media link shared with unauthorized users.
+- No automated permanent deletions: keep an independent backup of originals/finals, and review archived content at 12 months. No public print store or new taxes/marketing. Costs depend on R2 usage and Cloudflare/Resend allowances.
+- This code is a pilot, not a guarantee of production security. Local tests use SQLite and API/bucket mocks; real Cloudflare, Resend, Notion and Stripe must be verified before trusting client work.
+
