@@ -46,3 +46,13 @@
 #complimentary-status:not(:empty){margin:10px 0 0;color:var(--ink)}
 #complimentary-status:empty{margin:0}
 @media(max-width:540px){#complimentary-form label{flex-basis:100%}#complimentary-form button{width:100%}}
+
+/* County service-page actions sit on a light background. */
+.county-actions{justify-content:flex-start;margin-top:28px;gap:12px}
+.county-actions .button{font-size:15px;min-height:48px;padding:14px 24px;justify-content:center;text-align:center;border:1px solid var(--ink)}
+.county-actions .primary{background:var(--ink);color:var(--paper)}
+.county-actions .primary:hover{background:#45483c;color:#fff}
+.county-actions .outline{background:transparent;color:var(--ink)}
+.county-actions .outline:hover{background:#e2dfd2;color:var(--ink)}
+.county-actions .button:focus-visible{outline:3px solid #81703f;outline-offset:3px}
+@media(max-width:480px){.county-actions .button{width:100%}}
