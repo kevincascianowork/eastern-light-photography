@@ -55,31 +55,61 @@ async function find(env,uid){
  return r.results[0];
 }
 const CLIENTS_DS='426985ec-6c41-8123-a0da-000b606f3c2f';
+const INQUIRIES_DS='426985ec-6c41-8158-b8de-000b4a4df599';
+export async function upsertClient(env,{email,name,phone,relationship='Prospect'}){
+ email=String(email||'').trim();name=String(name||'').trim();
+ if(!validEmail(email)||!name||name==='Client')return null;
+ const normalized=email.toLowerCase(),filter={property:'Email',email:{equals:normalized}};
+ const found=await notion(env,'data_sources/'+CLIENTS_DS+'/query','POST',{filter:email===normalized?filter:{or:[filter,{property:'Email',email:{equals:email}}]},page_size:2});
+ if(found.has_more||found.results.length>1)throw Error('Duplicate CRM email; manual review required');
+ let client=found.results[0];
+ if(!client){
+  client=await notion(env,'pages','POST',{parent:{type:'data_source_id',data_source_id:CLIENTS_DS},properties:{Client:{title:rt(name).rich_text},Email:{email:normalized},Relationship:sel(relationship),...(phone?{Phone:{phone_number:phone}}:{})}});
+ }else{
+  const p=client.properties||{},props={};
+  if(phone&&!p.Phone?.phone_number)props.Phone={phone_number:phone};
+  const previous=p.Relationship?.select?.name;
+  if(!previous||(relationship==='Active'&&previous==='Prospect'))props.Relationship=sel(relationship);
+  if(Object.keys(props).length)await notion(env,'pages/'+client.id,'PATCH',{properties:props});
+ }
+ if(!uuid(client?.id))throw Error('Invalid CRM record');
+ return client;
+}
 async function syncClient(env,row){
  const p=row?.properties||{},email=p['Client email']?.email?.trim(),name=getText(p['Client name']).trim(),phone=p['Client phone']?.phone_number;
  if(!uuid(row?.id)||row.archived||row.in_trash||!validEmail(email)||!name||name==='Client'||getText(p['Session type']).startsWith('INTERNAL')||getText(p['Booking UID']).startsWith('internal-'))return;
  const linked=p.Client?.relation||[];
- if(linked.length){ // Preserve manually curated relationships, but fill a missing phone for the same client.
+ if(linked.length){
   if(linked.length===1&&phone&&uuid(linked[0].id)){
    const contact=await notion(env,'pages/'+linked[0].id,'GET');
    if(String(contact.properties?.Email?.email||'').trim().toLowerCase()===email.toLowerCase()&&!contact.properties?.Phone?.phone_number)await notion(env,'pages/'+contact.id,'PATCH',{properties:{Phone:{phone_number:phone}}});
   }
   return;
  }
- const normalized=email.toLowerCase(),filter={property:'Email',email:{equals:normalized}};
- const found=await notion(env,'data_sources/'+CLIENTS_DS+'/query','POST',{filter:email===normalized?filter:{or:[filter,{property:'Email',email:{equals:email}}]},page_size:2});
- if(found.has_more||found.results.length>1)throw Error('Duplicate CRM email; manual review required');
- let client=found.results[0];
- if(!client){
-  client=await notion(env,'pages','POST',{parent:{type:'data_source_id',data_source_id:CLIENTS_DS},properties:{Client:{title:rt(name).rich_text},Email:{email:normalized},...(phone?{Phone:{phone_number:phone}}:{})}});
- }else if(phone&&!client.properties?.Phone?.phone_number){
-  await notion(env,'pages/'+client.id,'PATCH',{properties:{Phone:{phone_number:phone}}});
- }
- if(!uuid(client?.id))throw Error('Invalid CRM record');
- await notion(env,'pages/'+row.id,'PATCH',{properties:{Client:{relation:[{id:client.id}]}}});
+ const relationship=p.Stage?.select?.name==='Delivered'?'Past client':p['Booking status']?.select?.name==='Canceled'?'Prospect':'Active';
+ const client=await upsertClient(env,{email,name,phone,relationship});
+ if(client)await notion(env,'pages/'+row.id,'PATCH',{properties:{Client:{relation:[{id:client.id}]}}});
 }
 async function trySyncClient(env,row){
  try{await syncClient(env,row)}catch(e){console.warn('Client CRM sync pending',e?.message?.startsWith('Notion status')?e.message:'CRM record requires retry or review')}
+}
+export async function syncInquiryClient(env,row){
+ const p=row?.properties||{},name=p.Name?.title?.map(t=>t.plain_text??t.text?.content??'').join('').trim();
+ if(!uuid(row?.id)||row.archived||row.in_trash||p['CRM synced']?.checkbox||!validEmail(p.Email?.email?.trim())||!name)return;
+ const client=await upsertClient(env,{email:p.Email.email,name,phone:p.Phone?.phone_number,relationship:'Prospect'});
+ if(client)await notion(env,'pages/'+row.id,'PATCH',{properties:{'CRM synced':{checkbox:true}}});
+}
+export async function trySyncInquiryClient(env,row){
+ try{await syncInquiryClient(env,row)}catch(e){console.warn('Inquiry CRM sync pending',e?.message?.startsWith('Notion status')?e.message:'CRM record requires retry or review')}
+}
+export async function syncInquiryClients(env){
+ if(!env.NOTION_TOKEN)return;
+ let cursor;
+ do{
+  const rows=await notion(env,'data_sources/'+INQUIRIES_DS+'/query','POST',{filter:{and:[{property:'CRM synced',checkbox:{equals:false}},{property:'Email',email:{is_not_empty:true}}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
+  for(const row of rows.results)await trySyncInquiryClient(env,row);
+  cursor=rows.has_more?rows.next_cursor:null;
+ }while(cursor);
 }
 export async function syncProjectClients(env){
  if(!env.NOTION_TOKEN)return;
@@ -421,7 +451,7 @@ export async function syncContracts(env,now=Date.now(),dispatchOnly=false){
 }
 
 export async function sendDueReminders(env,now=Date.now()){
- const results=await Promise.allSettled([sendSessionReminders(env,now),syncContracts(env,now),syncProjectClients(env)]);
+ const results=await Promise.allSettled([sendSessionReminders(env,now),syncContracts(env,now),(async()=>{await syncProjectClients(env);await syncInquiryClients(env)})()]);
  for(const result of results)if(result.status==='rejected')console.error('Scheduled job failed',result.reason?.name);
 }
 

@@ -1,5 +1,5 @@
 import {issueComplimentary} from './complimentary.mjs';
-import {bookingWebhook,sendDueReminders,syncContracts,issueBookingDiscount} from './booking-webhook.mjs';
+import {bookingWebhook,sendDueReminders,syncContracts,issueBookingDiscount,trySyncInquiryClient} from './booking-webhook.mjs';
 import {stripeBalanceWebhook,syncBalanceInvoices,auditBalanceInvoices} from './billing.mjs';
 const SERVICES=new Set(['Portraits & Headshots','Commercial Photography','Events','Architecture & Real Estate','Film & Creative Production','Other']);
 const respond=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -41,7 +41,8 @@ async function saveInquiry(request,env,ctx){
       }}),signal:AbortSignal.timeout(15000)
     });
     if(!reply.ok){console.error('Notion inquiry failed:',reply.status);return respond({ok:false,code:reply.status===401||reply.status===403||reply.status===404?'NOTION_ACCESS_REQUIRED':'NOTION_SAVE_FAILED'},502);}
-    ctx.waitUntil(sendConfirmation(env,email,service,request.headers.get('CF-Connecting-IP')||'unknown'));
+    const saved=await reply.json();
+    ctx.waitUntil(Promise.allSettled([trySyncInquiryClient(env,saved),sendConfirmation(env,email,service,request.headers.get('CF-Connecting-IP')||'unknown')]));
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }
