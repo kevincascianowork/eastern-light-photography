@@ -343,16 +343,31 @@ async function finalFingerprint(d){
 }
 const approvalNote=n=>'APPROVAL: '+n;
 async function approvalGate(env,row,d,now){
- const p=row.properties,note=swText(p,'Contract automation note'),approved=p[APPROVED]?.checkbox===true;
- const snapshot=d?await finalFingerprint(d):'';
- const existing=swText(p,APPROVAL_HASH);
- if(!d){const msg=approvalNote(!discountTerms(p).valid?'A discount is pending or its price breakdown is inconsistent. Resolve it in the studio discount-code manager before approving.':'Complete final price, location, scope, deliverables, usage license, restrictions, delivery timeframe and special agreements (enter None if applicable).');if(note!==msg||approved||existing)await patchContract(env,row,{'Contract automation note':rt(msg),[APPROVED]:{checkbox:false},[APPROVAL_HASH]:{rich_text:[]},[APPROVAL_DATE]:{date:null}});return false;}
- if(snapshot!==existing||!approved){
-  const msg=approvalNote(snapshot!==existing&&approved?'Terms changed or were not staged. Review the updated terms and check the approval box again.':'Final terms staged. Review them and check Approved for contract distribution.');
-  if(snapshot!==existing||note!==msg||approved&&snapshot!==existing||p[APPROVAL_DATE]?.date)await patchContract(env,row,{'Contract automation note':rt(msg),[APPROVED]:{checkbox:false},[APPROVAL_HASH]:rt(snapshot),[APPROVAL_DATE]:{date:null}});
+ // Read the current checkbox and terms together, not a stale query result.
+ const fresh=await notion(env,'pages/'+row.id,'GET');
+ if(fresh.in_trash||fresh.archived)return false;
+ const p=fresh.properties,note=swText(p,'Contract automation note'),approved=p[APPROVED]?.checkbox===true;
+ const current=finalContractData(p),snapshot=current?await finalFingerprint(current):'';
+ const existing=swText(p,APPROVAL_HASH),bound=Boolean(p[APPROVAL_DATE]?.date);
+ if(swText(p,'Contract document ID')||p['Contract status']?.select?.name!=='Not sent'||!['Confirmed','Rescheduled'].includes(p['Booking status']?.select?.name)||!contractPaymentReady(p)||(note&&!note.startsWith('APPROVAL:')))return false;
+ if(!current){
+  const msg=approvalNote(!discountTerms(p).valid?'A discount is pending or its price breakdown is inconsistent. Resolve it in the studio discount-code manager before approving.':'Complete final price, location, scope, deliverables, usage license, restrictions, delivery timeframe and special agreements (enter None if applicable).');
+  if(note!==msg||approved||existing)await patchContract(env,fresh,{'Contract automation note':rt(msg),...(approved?{[APPROVED]:{checkbox:false}}:{}),[APPROVAL_HASH]:{rich_text:[]},[APPROVAL_DATE]:{date:null}});
   return false;
  }
- return true;
+ if(!approved){
+  const msg=approvalNote('Final terms staged. Review them and check Approved for contract distribution.');
+  if(snapshot!==existing||note!==msg||bound)await patchContract(env,fresh,{'Contract automation note':rt(msg),[APPROVAL_HASH]:rt(snapshot),[APPROVAL_DATE]:{date:null}});
+  return false;
+ }
+ if(bound&&snapshot!==existing){
+  await patchContract(env,fresh,{'Contract automation note':rt(approvalNote('Approved terms changed. Review the updated terms and check the approval box again.')),[APPROVED]:{checkbox:false},[APPROVAL_HASH]:rt(snapshot),[APPROVAL_DATE]:{date:null}});
+  return false;
+ }
+ // The first observed explicit approval authorizes the complete current terms.
+ // Staging may lag edits by one polling interval; do not erase that approval.
+ if(!bound||snapshot!==existing)await patchContract(env,fresh,{'Contract automation note':rt(approvalNote('Approved; dispatch queued.')),[APPROVAL_HASH]:rt(snapshot),[APPROVAL_DATE]:date(new Date(now).toISOString())});
+ return current;
 }
 
 async function patchContract(env,row,properties){await notion(env,'pages/'+row.id,'PATCH',{properties});}
@@ -373,6 +388,8 @@ async function sendTestInvites(env,doc,clientEmail){
  if(invite[0].url===invite[1].url)throw Error('Signing links must differ');
  for(const r of invite){const role=r.id==='1'?'Client':'Photographer';const reply=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'test-signwell-'+doc.id+'-'+r.id},body:JSON.stringify({from:'Long Island Photo Co. <inquiry@longislandphotoco.com>',to:[r.email],reply_to:'inquiry@longislandphotoco.com',subject:'TEST ONLY | Photography agreement — '+role+' signature required',...brandedTestInvite(role,r.url)}),signal:AbortSignal.timeout(10000)});if(!reply.ok)throw Error('Test invitation rejected '+reply.status);}
 }
+const sendAttempt=note=>{const m=/^Sending: attempt ([12]) at (\d+)$/.exec(note);return m?{attempt:Number(m[1]),at:Number(m[2])}:null;};
+const sendBlocked=(note,now)=>{const s=sendAttempt(note);return note==='Sending: review if this remains unchanged.'||note.startsWith('REVIEW REQUIRED')||Boolean(s&&(s.at>now-120000||s.attempt>=2));};
 async function syncContract(env,row,now,mode){
  if(row.in_trash||row.archived)return;
  let p=row.properties,d=contractData(p),final=finalContractData(p),id=swText(p,'Contract document ID'),note=swText(p,'Contract automation note'),state=p['Contract status']?.select?.name;
@@ -407,13 +424,16 @@ async function syncContract(env,row,now,mode){
   if(['declined','canceled','cancelled','expired','error'].includes(status)){await patchContract(env,row,{'Contract status':sel(status==='declined'?'Declined':state||'Not sent'),'Contract automation note':rt('REVIEW REQUIRED: SignWell document '+status+'.')});return;}
   if(['draft','created'].includes(status)){
     // Never retry an ambiguous send automatically. Owner can inspect the stored draft.
-    if(note==='Sending: review if this remains unchanged.'||note.startsWith('REVIEW REQUIRED'))return;
+    const previousSend=sendAttempt(note);
+    if(previousSend?.attempt===2&&previousSend.at<=Date.now()-120000){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: SignWell still reports draft after two send attempts; inspect existing document before retrying.')});return;}
+    if(sendBlocked(note,Date.now()))return;
     if(mode==='live'&&(env.SIGNWELL_AGREEMENT_APPROVED!=='yes'||!String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim()))return;
     if(doc.metadata?.agreement_version!==AGREEMENT_VERSION||!stored.startsWith('v3:')||!final||p[APPROVED]?.checkbox!==true||swText(p,APPROVAL_HASH)!==finalHash){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: draft predates approval or approval was withdrawn. Inspect and reconcile the draft before sending.'),[APPROVED]:{checkbox:false}});return;}
     if(!requiredSigners(doc,final.email,mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL)){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: missing required signature field or incorrect recipient; no agreement sent.')});return;}
     const fresh=await notion(env,'pages/'+row.id,'GET');const freshFinal=finalContractData(fresh.properties);
-    if(fresh.in_trash||fresh.archived||!freshFinal||fresh.properties[APPROVED]?.checkbox!==true||await finalFingerprint(freshFinal)!==finalHash||swText(fresh.properties,APPROVAL_HASH)!==finalHash||swText(fresh.properties,'Contract document ID')!==id||!['Confirmed','Rescheduled'].includes(fresh.properties['Booking status']?.select?.name)||!contractPaymentReady(fresh.properties)||swText(fresh.properties,'Contract automation note')==='Sending: review if this remains unchanged.'||swText(fresh.properties,'Contract automation note').startsWith('REVIEW REQUIRED'))return;
-    await patchContract(env,row,{'Contract automation note':rt('Sending: review if this remains unchanged.')});
+    if(fresh.in_trash||fresh.archived||!freshFinal||fresh.properties[APPROVED]?.checkbox!==true||await finalFingerprint(freshFinal)!==finalHash||swText(fresh.properties,APPROVAL_HASH)!==finalHash||swText(fresh.properties,'Contract document ID')!==id||!['Confirmed','Rescheduled'].includes(fresh.properties['Booking status']?.select?.name)||!contractPaymentReady(fresh.properties)||sendBlocked(swText(fresh.properties,'Contract automation note'),Date.now()))return;
+    const attempt=(sendAttempt(swText(fresh.properties,'Contract automation note'))?.attempt||0)+1;
+    await patchContract(env,row,{'Contract automation note':rt('Sending: attempt '+attempt+' at '+Date.now())});
     await signwell(env,'documents/'+id+'/send','POST',{test_mode:mode==='test'&&!realTest,reminders:mode==='live',allow_reassign:false});
     if(mode==='test'&&!realTest){const sent=await signwell(env,'documents/'+id);if(['completed','canceled','cancelled','declined'].includes(String(sent.status).toLowerCase()))throw Error('Unexpected test contract status');await sendTestInvites(env,sent,final.email);}
     await patchContract(env,row,{'Contract status':sel('Sent'),'Contract sent on':date(new Date(now).toISOString()),'Contract automation note':rt('Awaiting signature in SignWell.')});
@@ -426,8 +446,7 @@ async function syncContract(env,row,now,mode){
   await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: previous draft creation outcome unknown; inspect SignWell before retrying.')});return;
  }
  if(!active||state!=='Not sent'||(note&&!note.startsWith('APPROVAL:'))||Date.parse(p['Shoot date']?.date?.start)<=now)return;
- if(!await approvalGate(env,row,final,now))return;
- d=final;
+ d=await approvalGate(env,row,final,now);if(!d)return;
  const paymentOrCompDate=p[isComplimentary(p)?'Complimentary approved on':'Deposit paid on']?.date?.start;
  if(mode==='live'&&(!Number.isFinite(Date.parse(env.SIGNWELL_LIVE_FROM))||Date.parse(paymentOrCompDate)<Date.parse(env.SIGNWELL_LIVE_FROM)||!Number.isFinite(Date.parse(paymentOrCompDate))))return;
  const senderEmail=mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL;
@@ -468,4 +487,4 @@ export async function sendDueReminders(env,now=Date.now()){
  for(const result of results)if(result.status==='rejected')console.error('Scheduled job failed',result.reason?.name);
 }
 
-export {finalContractData,finalFingerprint};
+export {finalContractData,finalFingerprint,approvalGate,sendBlocked};
