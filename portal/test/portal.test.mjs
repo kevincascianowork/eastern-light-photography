@@ -46,7 +46,7 @@ test('test delivery is isolated, emails only test address and releases once',asy
  try{let r=await req(f,ADMIN,'/api/galleries',owner,'POST',{test:true});assert.equal(r.status,201);const {id}=await r.json();assert.equal(f.db.prepare('SELECT project_id FROM galleries WHERE id=?').get(id).project_id,null);
  assert.equal((await req(f,ADMIN,'/api/galleries/'+id+'/ready',owner,'POST',{})).status,400);
  f.db.prepare('UPDATE galleries SET state=?,notified_at=NULL,expires_at=NULL,released_at=NULL,verified_at=NULL WHERE id=?').run('draft',f.gid);
- r=await req(f,ADMIN,'/api/galleries/'+f.gid+'/ready',owner,'POST',{});assert.equal(r.status,200);assert.equal(sent.length,1);assert.equal(sent[0].to[0],ADDR);assert.match(sent[0].subject,/^TEST/);assert.match(sent[0].text,/Your reusable client access code: [A-F0-9-]{19}/);const accessCode=sent[0].text.match(/Your reusable client access code: ([A-F0-9-]{19})/)[1];assert.ok(sent[0].html.includes('YOUR PRIVATE ACCESS CODE'));assert.ok(sent[0].html.indexOf(accessCode)<sent[0].html.indexOf('Open your gallery'));assert.ok(sent[0].html.includes('Enter your booking email:'));assert.ok(sent[0].html.includes(ADDR));assert.ok(sent[0].html.includes('Save this email. Your code is reusable'));assert.ok(!sent[0].subject.includes(accessCode));assert.ok(!sent[0].html.includes('accessCode='));
+ r=await req(f,ADMIN,'/api/galleries/'+f.gid+'/ready',owner,'POST',{});assert.equal(r.status,200);assert.equal(sent.length,1);assert.equal(sent[0].to[0],ADDR);assert.match(sent[0].subject,/^TEST/);assert.match(sent[0].text,/Your reusable client access code: [A-F0-9-]{19}/);const accessCode=sent[0].text.match(/Your reusable client access code: ([A-F0-9-]{19})/)[1];assert.ok(sent[0].html.includes('YOUR PRIVATE ACCESS CODE'));assert.ok(sent[0].html.indexOf(accessCode)<sent[0].html.indexOf('Open your gallery'));assert.ok(sent[0].html.includes('No email address required.'));assert.ok(!sent[0].html.includes('Enter your booking email:'));assert.ok(!sent[0].text.includes('Enter your booking email:'));assert.ok(sent[0].html.includes('Save this email. Your code is reusable'));assert.ok(!sent[0].subject.includes(accessCode));assert.ok(!sent[0].html.includes('accessCode='));
  await req(f,ADMIN,'/api/galleries/'+f.gid+'/recheck',owner,'POST',{});assert.equal(sent.length,1);
  }finally{globalThis.fetch=prev;f.db.close()}});
 test('Stripe verification requires exact signed, paid, matched, unrefunded invoice and charge',()=>{const id=crypto.randomUUID(),p={'Client email':{email:ADDR},'Contract status':{select:{name:'Signed'}},'Booking status':{select:{name:'Confirmed'}},'Payment status':{select:{name:'Paid in full'}},'Final project price':{number:200},'Total received':{number:200},'Invoice base received':{number:50},'Balance invoiced':{number:150},'Contract document ID':{rich_text:[{plain_text:'document-abc'}]},'Digital-only delivery confirmed':{checkbox:true},'Gallery ready':{checkbox:true},'Booking UID':{rich_text:[{plain_text:'booking-abc'}]},'Stripe invoice ID':{rich_text:[{plain_text:'in_abc'}]}};
@@ -533,5 +533,28 @@ test('reusable client access code is delivered in existing email and signs in wi
   assert.equal((await req(f,ADMIN,'/api/client-access/login',null,'POST',{email:ADDR,code})).status,401);
   f.db.prepare("UPDATE galleries SET state='revoked' WHERE id=?").run(f.gid);
   assert.equal((await req(f,CLIENT,'/api/client-access/login',null,'POST',{email:ADDR,code})).status,400);
+ }finally{globalThis.fetch=prior;f.db.close()}
+});
+
+test('gallery link authenticates using only its owner access code, denies wrong, missing, revoked and archived galleries',async()=>{
+ const f=fixture(),prior=globalThis.fetch,sent=[];
+ globalThis.fetch=async(url,opts)=>{sent.push(JSON.parse(opts.body));return Response.json({id:'mock'})};
+ try{
+  await req(f,CLIENT,'/api/sign-in',null,'POST',{email:ADDR});
+  const code=sent[0].text.match(/Your reusable client access code: ([A-F0-9-]+)/)[1];
+  f.db.prepare('UPDATE galleries SET test=0,project_id=? WHERE id=?').run(crypto.randomUUID(),f.other);
+  const ok=await req(f,CLIENT,'/api/client-access/login',null,'POST',{gallery:f.gid,code});
+  assert.equal(ok.status,200);const cookie=ok.headers.get('Set-Cookie').split(';')[0];
+  assert.equal((await req(f,CLIENT,'/api/galleries/'+f.gid,cookie)).status,200);
+  assert.equal((await req(f,CLIENT,'/api/galleries/'+f.other,cookie)).status,404);
+  assert.equal((await req(f,CLIENT,'/api/client-access/login',null,'POST',{gallery:f.other,email:ADDR,code})).status,400);
+  assert.equal((await req(f,CLIENT,'/api/client-access/login',null,'POST',{gallery:crypto.randomUUID(),code})).status,400);
+  assert.equal((await req(f,CLIENT,'/api/client-access/login',null,'POST',{gallery:'invalid',code})).status,400);
+  assert.equal((await req(f,ADMIN,'/api/client-access/login',null,'POST',{gallery:f.gid,code})).status,401);
+  f.db.prepare("UPDATE galleries SET archived_at=? WHERE id=?").run(Date.now(),f.gid);
+  assert.equal((await req(f,CLIENT,'/api/client-access/login',null,'POST',{gallery:f.gid,code})).status,400);
+  f.db.prepare("UPDATE galleries SET archived_at=NULL,state='revoked' WHERE id=?").run(f.gid);
+  assert.equal((await req(f,CLIENT,'/api/client-access/login',null,'POST',{gallery:f.gid,code})).status,400);
+  assert.equal(sent.length,1);
  }finally{globalThis.fetch=prior;f.db.close()}
 });

@@ -87,9 +87,18 @@ async function clientAccessCode(env,addr){
  return code.match(/.{4}/g).join('-');
 }
 async function clientAccessSignIn(req,env){
- const data=await readJson(req),addr=email(data.email),code=String(data.code||'').trim().toUpperCase().replace(/[ -]/g,'');
- if(!validEmail(addr)||! /^[A-F0-9]{16}$/.test(code))fail(400,'Enter your booking email and access code.');
+ const data=await readJson(req),code=String(data.code||'').trim().toUpperCase().replace(/[ -]/g,'');
+ const linked=data.gallery!==undefined;
+ if(!/^[A-F0-9]{16}$/.test(code))fail(400,linked?'Enter your private access code.':'Enter your booking email and access code.');
  if(!await rate(env,'client-access:ip:'+(req.headers.get('CF-Connecting-IP')||'unknown')))fail(429,'Please wait and try again.');
+ let addr=email(data.email);
+ if(linked){
+  if(!validId(data.gallery))fail(400,'Incorrect access code or unavailable account.');
+  const g=await first(env,"SELECT client_email FROM galleries WHERE id=? AND state!='revoked' AND archived_at IS NULL AND deleting_at IS NULL AND (test=0 OR (test=1 AND ?=1 AND client_email=?))",data.gallery,Number(testEnabled(env)),email(env.PORTAL_TEST_EMAIL));
+  if(!g)fail(400,'Incorrect access code or unavailable account.');
+  addr=email(g.client_email);
+ }
+ if(!validEmail(addr))fail(400,linked?'Incorrect access code or unavailable account.':'Enter your booking email and access code.');
  const key=await sha('client-access:v1|'+addr),window=Math.floor(Date.now()/HOUR);
  const gate=await run(env,'INSERT INTO auth_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET count=count+1 WHERE count<10',key,window);
  if(gate.meta.changes!==1)fail(429,'Too many attempts. Try again after the next hour.');
@@ -101,11 +110,12 @@ async function clientAccessSignIn(req,env){
 async function mail(env,to,subject,heading,body,action=null,idem=null,otp=false){
  const clientLink=action&&new URL(action).hostname===CLIENT&&new URL(action).protocol==='https:';
  const accessCode=clientLink?await clientAccessCode(env,to):null;
- const accessBlock=accessCode?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:24px 0;border:1px solid #b5a98a;background:#e9e5d9"><tr><td style="padding:20px 14px"><p style="font-size:12px;font-weight:bold;letter-spacing:1.2px;margin:0 0 10px;color:#45483e">YOUR PRIVATE ACCESS CODE</p><p style="font-family:Courier New,monospace;font-size:21px;font-weight:bold;color:#22241f;margin:0 0 16px;line-height:1.4;overflow-wrap:break-word">'+escaped(accessCode)+'</p><p style="font-size:14px;line-height:1.6;margin:0 0 6px"><strong>1.</strong> Tap the button below.</p><p style="font-size:14px;line-height:1.6;margin:0 0 6px"><strong>2.</strong> Enter your booking email: <strong style="overflow-wrap:anywhere">'+escaped(to)+'</strong></p><p style="font-size:14px;line-height:1.6;margin:0 0 12px"><strong>3.</strong> Enter the access code above.</p><p style="font-size:13px;line-height:1.5;margin:0;color:#45483e">Save this email. Your code is reusable; keep it private.</p></td></tr></table>':'';
+ const galleryLink=clientLink&&new URL(action).searchParams.has('gallery');
+ const accessBlock=accessCode?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:24px 0;border:1px solid #b5a98a;background:#e9e5d9"><tr><td style="padding:20px 14px"><p style="font-size:12px;font-weight:bold;letter-spacing:1.2px;margin:0 0 10px;color:#45483e">YOUR PRIVATE ACCESS CODE</p><p style="font-family:Courier New,monospace;font-size:21px;font-weight:bold;color:#22241f;margin:0 0 16px;line-height:1.4;overflow-wrap:break-word">'+escaped(accessCode)+'</p><p style="font-size:14px;line-height:1.6;margin:0 0 6px"><strong>1.</strong> Tap the button below.</p>'+(galleryLink?'<p style="font-size:14px;line-height:1.6;margin:0 0 12px"><strong>2.</strong> Enter the access code above. No email address required.</p>':'<p style="font-size:14px;line-height:1.6;margin:0 0 6px"><strong>2.</strong> Enter your booking email: <strong style="overflow-wrap:anywhere">'+escaped(to)+'</strong></p><p style="font-size:14px;line-height:1.6;margin:0 0 12px"><strong>3.</strong> Enter the access code above.</p>')+'<p style="font-size:13px;line-height:1.5;margin:0;color:#45483e">Save this email. Your code is reusable; keep it private.</p></td></tr></table>':'';
  const buttonLabel=action&&action.startsWith('https://'+ADMIN+'/')?'Open studio portal':clientLink&&new URL(action).searchParams.has('gallery')?'Open your gallery':'Open your client portal';
  const b=escaped(body).replace(/\n/g,'<br>'),link=action?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:20px 0 28px"><tr><td align="center" bgcolor="#22241f"><a style="padding:16px 20px;background:#22241f;color:#f1efe5;text-decoration:none;display:block;font-size:16px;font-weight:bold;text-align:center" href="'+escaped(action)+'">'+buttonLabel+'</a></td></tr></table>':'';
  const html='<!doctype html><html><body style="margin:0;background:#e3e1d4;color:#22241f;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" style="max-width:620px;background:#f1efe5"><tr><td align="center" style="background:#22241f;color:#f1efe5;padding:24px 16px"><p style="font-size:11px;letter-spacing:2px">EST. 2026 · LONG ISLAND, NY</p><h1 style="font:normal 26px Georgia">LONG ISLAND PHOTO CO.</h1></td></tr><tr><td style="padding:24px 20px"><h2 style="font:normal 30px Georgia;margin:0 0 16px">'+escaped(heading)+'</h2>'+(accessCode?accessBlock+link+'<p style="line-height:1.7">'+b+'</p>':'<p style="line-height:1.7">'+b+'</p>'+link)+'<p>Kevin Catizone-Casciano<br>Long Island Photo Co.</p></td></tr><tr><td align="center" style="padding:24px;background:#22241f;color:#f1efe5">inquiry@longislandphotoco.com</td></tr></table></td></tr></table></body></html>';
- const plainAccess=accessCode?'\n\nYOUR PRIVATE ACCESS CODE\nYour reusable client access code: '+accessCode+'\n\n1. Open your '+(buttonLabel==='Open your gallery'?'gallery':'client portal')+'.\n2. Enter your booking email: '+to+'\n3. Enter the access code above.\nSave this email. Your code is reusable; keep it private.':'';
+ const plainAccess=accessCode?'\n\nYOUR PRIVATE ACCESS CODE\nYour reusable client access code: '+accessCode+'\n\n1. Open your '+(galleryLink?'gallery':'client portal')+'.'+(galleryLink?'\n2. Enter the access code above. No email address required.':'\n2. Enter your booking email: '+to+'\n3. Enter the access code above.')+'\nSave this email. Your code is reusable; keep it private.':'';
  const payload=JSON.stringify({from:'Long Island Photo Co. <'+FROM+'>',to:[to],reply_to:FROM,subject,html,text:heading+(accessCode?plainAccess+'\n\n'+buttonLabel+': '+action+'\n\n'+body:'\n\n'+body+(action?'\n\n'+action:''))+'\n\nKevin Catizone-Casciano\nLong Island Photo Co.'});
  // A transient failure is retried immediately with the SAME request/key for OTPs.
  // Ordinary gallery notification behavior is unchanged.

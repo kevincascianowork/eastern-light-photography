@@ -31,7 +31,7 @@ const archived={...active,id:'archived',title:'Family shoot',archived_at:now,ava
 const photos=[{id:'p1',filename:'portrait.jpg',favorite:0},{id:'p2',filename:'landscape.jpg',favorite:1}];
 const buttonNamed=(root,label)=>root.find(n=>n.tag==='button'&&n.textContent===label);
 const linkNamed=(root,label)=>root.find(n=>n.tag==='a'&&n.textContent===label);
-function fixture(role){
+function fixture(role,href='https://clients.longislandphotoco.com/'){
  const main=new Element('main'),logout=new Element('button'),body=new Element('body');body.dataset={role};body.append(main,logout);
  const doc={body,getElementById:id=>id==='main'?main:logout,createElement:tag=>new Element(tag),createTextNode:t=>new Element('#text',t)};
  const requests=[],alerts=[],confirms=[],history={replaceState(){}};
@@ -55,7 +55,7 @@ function fixture(role){
   return Response.json({error:'Unexpected request'}, {status:500});
  };
  const src=script.slice(0,script.lastIndexOf('\n(async()=>'))+'\nreturn {login,pinLogin,verifyView,pinSetup,adminHome,adminGallery,clientHome,clientGallery};';
- const views=new Function('document','Node','history','window','fetch','alert','confirm',src)(doc,Element,history,{scrollTo(){}},fetcher,e=>alerts.push(e),e=>{confirms.push(e);return true});
+ const views=new Function('document','Node','history','window','fetch','alert','confirm','location',src)(doc,Element,history,{scrollTo(){}},fetcher,e=>alerts.push(e),e=>{confirms.push(e);return true},{href});
  return {main,body,views,requests,alerts,confirms}
 }
 test('editorial portal shell and both login roles use the branded layout and email flow',async()=>{
@@ -106,4 +106,13 @@ test('client gallery prioritizes photographs, downloads and favorites without ch
  assert.ok(f.main.find(n=>n.attrs['aria-label']==='View portrait.jpg'));
  assert.deepEqual(f.alerts,[]);
  await f.views.clientGallery('draft');assert.ok(f.main.find(n=>n.textContent==='Your gallery is not available yet.'));assert.ok(!linkNamed(f.main,'Download full resolution'));assert.ok(linkNamed(f.main,'View Stripe invoice'));
+});
+
+test('gallery link sign-in displays only access code and submits gallery ID, not email',async()=>{
+ const f=fixture('client','https://clients.longislandphotoco.com/?gallery=active');
+ f.views.login();
+ assert.ok(!f.main.find(n=>n.attrs.id==='email'));
+ const code=f.main.find(n=>n.attrs.id==='access-code');assert.ok(code);code.value='ABCD-EF01-2345-6789';
+ await f.main.find(n=>n.tag==='form').events.submit({preventDefault(){}});
+ assert.deepEqual(f.requests[0],{path:'/api/client-access/login',method:'POST',data:{gallery:'active',code:'ABCD-EF01-2345-6789'}});
 });
