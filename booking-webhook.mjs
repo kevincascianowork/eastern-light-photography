@@ -93,9 +93,22 @@ async function syncClient(env,row){
 async function trySyncClient(env,row){
  try{await syncClient(env,row)}catch(e){console.warn('Client CRM sync pending',e?.message?.startsWith('Notion status')?e.message:'CRM record requires retry or review')}
 }
+// Screen messages, never the sender's name or selected service alone.
+export function inquiryDisposition(message){
+ const m=String(message||'').toLowerCase().replace(/\s+/g,' ');
+ const salesOffer=/\b(?:we (?:specialize in|offer|provide|help|can help)|our (?:seo|services|packages|strategies)|i (?:offer|provide|can help)|i(?:'|’)ll send a (?:full )?proposal)\b/.test(m);
+ const marketing=/\b(?:seo|search engine optimization|search index|google rankings|backlinks?|website traffic|online visibility|voice-based searches|target keywords|search engine registration)\b/.test(m);
+ const unsolicitedIndex=/\b(?:add|list|register|submit)\b.{0,100}\b(?:google(?:'|’)s search index|search index|indexregister\.live)\b/.test(m)||/\bindexregister\.live\b/.test(m);
+ const request=/\b(?:i|we|our company|my company)\s+(?:am |are )?(?:looking for|need|want|would like|interested in|hoping to|planning to|trying to|would love)\b.{0,100}\b(?:photograph(?:y|er|s)?|headshots?|portraits?|photos?|photo shoot|photoshoot|video(?:graphy)?|filming|creative production|event coverage)\b/.test(m)||/\b(?:book|schedule|hire|quote|pricing|availability|cost|rate|rates)\b.{0,90}\b(?:headshots?|photograph(?:y|er|s)?|portraits?|photos?|photo shoot|photoshoot|video(?:graphy)?|session|event coverage)\b/.test(m)||/\b(?:headshots?|photography|portraits?|photo shoot|photoshoot|video(?:graphy)?|session)\b.{0,60}\b(?:quote|pricing|availability|cost|rates)\b/.test(m);
+ if((salesOffer&&marketing||unsolicitedIndex)&&!request)return 'solicitation';
+ return request?'qualified':'review';
+}
 export async function syncInquiryClient(env,row){
  const p=row?.properties||{},name=p.Name?.title?.map(t=>t.plain_text??t.text?.content??'').join('').trim();
- if(!uuid(row?.id)||row.archived||row.in_trash||p['CRM synced']?.checkbox||!validEmail(p.Email?.email?.trim())||!name)return;
+ if(!uuid(row?.id)||row.archived||row.in_trash||p['Solicitation']?.checkbox||p.Status?.select?.name==='Closed'||p['CRM synced']?.checkbox||!validEmail(p.Email?.email?.trim())||!name)return;
+ const disposition=inquiryDisposition(getText(p.Message));
+ if(disposition==='solicitation'){await notion(env,'pages/'+row.id,'PATCH',{properties:{Solicitation:{checkbox:true},Status:sel('Closed')}});return;}
+ if(disposition!=='qualified'&&!['Contacted','Quoted','Booked'].includes(p.Status?.select?.name))return;
  const client=await upsertClient(env,{email:p.Email.email,name,phone:p.Phone?.phone_number,relationship:'Prospect'});
  if(client)await notion(env,'pages/'+row.id,'PATCH',{properties:{'CRM synced':{checkbox:true}}});
 }
@@ -106,7 +119,7 @@ export async function syncInquiryClients(env){
  if(!env.NOTION_TOKEN)return;
  let cursor;
  do{
-  const rows=await notion(env,'data_sources/'+INQUIRIES_DS+'/query','POST',{filter:{and:[{property:'CRM synced',checkbox:{equals:false}},{property:'Email',email:{is_not_empty:true}}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
+  const rows=await notion(env,'data_sources/'+INQUIRIES_DS+'/query','POST',{filter:{and:[{property:'CRM synced',checkbox:{equals:false}},{property:'Solicitation',checkbox:{equals:false}},{property:'Status',select:{does_not_equal:'Closed'}},{property:'Email',email:{is_not_empty:true}}]},page_size:20,...(cursor?{start_cursor:cursor}:{})});
   for(const row of rows.results)await trySyncInquiryClient(env,row);
   cursor=rows.has_more?rows.next_cursor:null;
  }while(cursor);

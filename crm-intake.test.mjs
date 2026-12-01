@@ -4,7 +4,7 @@ import {syncInquiryClient,upsertClient,syncInquiryClients} from './booking-webho
 test('inquiry recovery creates prospects, reuses clients and preserves populated contact data',async()=>{
  const old=globalThis.fetch,env={NOTION_TOKEN:'mock'},clients=[], inquiries=[];
  const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
- const row={id:id(1),properties:{Name:{title:[{plain_text:'Example Person'}]},Email:{email:'Example@EXAMPLE.COM'},Phone:{phone_number:'+16315550101'},'CRM synced':{checkbox:false}}};
+ const row={id:id(1),properties:{Name:{title:[{plain_text:'Example Person'}]},Message:{rich_text:[{plain_text:'I need professional headshots for my team.'}]},Email:{email:'Example@EXAMPLE.COM'},Phone:{phone_number:'+16315550101'},'CRM synced':{checkbox:false}}};
  inquiries.push(row);
  globalThis.fetch=async(url,opts)=>{
   const body=opts.body?JSON.parse(opts.body):null;

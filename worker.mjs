@@ -1,5 +1,5 @@
 import {issueComplimentary} from './complimentary.mjs';
-import {bookingWebhook,sendDueReminders,syncContracts,issueBookingDiscount,trySyncInquiryClient} from './booking-webhook.mjs';
+import {bookingWebhook,sendDueReminders,syncContracts,issueBookingDiscount,trySyncInquiryClient,inquiryDisposition} from './booking-webhook.mjs';
 import {stripeBalanceWebhook,syncBalanceInvoices,auditBalanceInvoices} from './billing.mjs';
 const SERVICES=new Set(['Portraits & Headshots','Commercial Photography','Events','Architecture & Real Estate','Film & Creative Production','Other']);
 const respond=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -34,15 +34,16 @@ async function saveInquiry(request,env,ctx){
     const name=String(data.get('name')||'').trim(),email=String(data.get('email')||'').trim(),service=String(data.get('service')||''),message=String(data.get('message')||'').trim(),phone=String(data.get('phone')||'').trim();
     if(data.get('website')||!name||name.length>120||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||/[\r\n]/.test(email)||phone.length>40||(phone&&(!/^[\d+().\s#xX-]+$/.test(phone)||phone.replace(/\D/g,'').length<7))||!SERVICES.has(service)||!message||message.length>5000)return respond({ok:false,code:'INVALID_FIELDS'},400);
     if(!env.NOTION_TOKEN)return respond({ok:false,code:'NOTION_CONFIGURATION_REQUIRED'},503);
+    const disposition=inquiryDisposition(message);
     const reply=await fetch('https://api.notion.com/v1/pages',{
       method:'POST',headers:{Authorization:'Bearer '+env.NOTION_TOKEN,'Notion-Version':'2025-09-03','Content-Type':'application/json'},
       body:JSON.stringify({parent:{type:'data_source_id',data_source_id:env.NOTION_DATA_SOURCE_ID},properties:{
-        Name:{title:richText(name)},Email:{email},...(phone?{Phone:{phone_number:phone}}:{}),Service:{select:{name:service}},Message:{rich_text:richText(message)},Status:{select:{name:'New'}}
+        Name:{title:richText(name)},Email:{email},...(phone?{Phone:{phone_number:phone}}:{}),Service:{select:{name:service}},Message:{rich_text:richText(message)},Status:{select:{name:disposition==='solicitation'?'Closed':'New'}},...(disposition==='solicitation'?{Solicitation:{checkbox:true}}:{})
       }}),signal:AbortSignal.timeout(15000)
     });
     if(!reply.ok){console.error('Notion inquiry failed:',reply.status);return respond({ok:false,code:reply.status===401||reply.status===403||reply.status===404?'NOTION_ACCESS_REQUIRED':'NOTION_SAVE_FAILED'},502);}
     const saved=await reply.json();
-    ctx.waitUntil(Promise.allSettled([trySyncInquiryClient(env,saved),sendConfirmation(env,email,service,request.headers.get('CF-Connecting-IP')||'unknown')]));
+    if(disposition!=='solicitation')ctx.waitUntil(Promise.allSettled([trySyncInquiryClient(env,saved),...(disposition==='qualified'?[sendConfirmation(env,email,service,request.headers.get('CF-Connecting-IP')||'unknown')]:[])]));
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }

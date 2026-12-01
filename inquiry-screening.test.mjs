@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {inquiryDisposition} from './booking-webhook.mjs';
+test('screen unsolicited SEO pitches while preserving real photo requests',()=>{
+ for(const message of ["Add longislandphotoco.com in Google's Search Index to be visible in online search results!", "We specialize in helping businesses strengthen their online presence through effective SEO strategies.", "We offer customized SEO services that deliver measurable improvements.", "Our SEO strategies aim to improve Google rankings and strengthen your website’s visibility for relevant conversational and voice-based searches."])assert.equal(inquiryDisposition(message),'solicitation');
+ for(const message of ["I need professional headshots for my team.", "We are looking for photography for our SEO agency.", "What is the pricing for a portrait session?", "I would like to book a photographer for my wedding."])assert.equal(inquiryDisposition(message),'qualified');
+ assert.equal(inquiryDisposition("Hello, I have a question."),'review');
+});
