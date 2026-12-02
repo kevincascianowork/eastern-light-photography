@@ -92,6 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           for host in clients.easternlightphoto.com admin.easternlightphoto.com; do
-            curl --retry 5 --retry-all-errors --max-time 20 -fsS "https://$host/" -o /tmp/dawn-portal.html
-            grep -qi '#262a30' /tmp/dawn-portal.html
+            curl --retry 5 --retry-all-errors --max-time 20 -fsS "https://$host/portal.css" -o /tmp/dawn-portal.css
+            grep -qi '#262a30' /tmp/dawn-portal.css
+            grep -qi '#b89a65' /tmp/dawn-portal.css
           done
