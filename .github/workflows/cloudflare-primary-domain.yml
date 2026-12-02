@@ -1,0 +1,45 @@
+name: Attach primary migration domain
+on:
+  push:
+    branches: [rebrand-cloudflare-audit]
+    paths: ['.github/workflows/cloudflare-primary-domain.yml']
+permissions:
+  contents: read
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Attach new primary domain without changing old routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CF_TOKEN"
+          api() {
+            curl --silent --show-error --fail-with-body -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/$1"
+          }
+          old=$(api 'zones?name=longislandphotoco.com')
+          new=$(api 'zones?name=easternlightphoto.com')
+          account=$(jq -er '.result[0].account.id' <<< "$old")
+          zone=$(jq -er '.result[0].id' <<< "$new")
+          echo "::add-mask::$account"
+          echo "::add-mask::$zone"
+          jq -e --arg account "$account" '.result|length==1 and .[0].account.id==$account and .[0].status=="active"' <<< "$new" >/dev/null
+          domains=$(api "accounts/$account/workers/domains")
+          jq -e '.result|any(.hostname=="longislandphotoco.com" and .service=="longislandphotoco")' <<< "$domains" >/dev/null
+          existing=$(jq -r '.result[]|select(.hostname=="easternlightphoto.com")|.service' <<< "$domains")
+          if [[ -n "$existing" ]]; then
+            [[ "$existing" == "longislandphotoco" ]] || { echo "Conflicting Worker binding"; exit 1; }
+          else
+            dns=$(api "zones/$zone/dns_records?name=easternlightphoto.com")
+            jq -e '.result|all(.type!="A" and .type!="AAAA" and .type!="CNAME")' <<< "$dns" >/dev/null || { echo "Conflicting apex DNS record; refusing replacement"; exit 1; }
+            payload=$(jq -nc --arg zone "$zone" '{hostname:"easternlightphoto.com",service:"longislandphotoco",zone_id:$zone,enabled:true}')
+            result=$(curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' -d "$payload" "https://api.cloudflare.com/client/v4/accounts/$account/workers/domains")
+            jq -e '.success==true and .result.hostname=="easternlightphoto.com" and .result.service=="longislandphotoco"' <<< "$result" >/dev/null
+          fi
+          updated=$(api "accounts/$account/workers/domains")
+          jq -e '.result|any(.hostname=="longislandphotoco.com" and .service=="longislandphotoco")' <<< "$updated" >/dev/null
+          jq -e '.result|any(.hostname=="easternlightphoto.com" and .service=="longislandphotoco")' <<< "$updated" >/dev/null
+          echo "Primary domain attached and existing website preserved"
