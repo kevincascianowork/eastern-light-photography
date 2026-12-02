@@ -115,7 +115,7 @@ test('real project ready sync writes only gallery fields, leaves release blocked
 });
 
 test('admin permanent PIN: fresh email proof, trusted browser, throttling, scoped cookies and recovery',async()=>{
- const f=fixture(),previous=globalThis.fetch,attempts=[],samplePin='01234567',changedPin='87654321';
+ const f=fixture(),previous=globalThis.fetch,attempts=[],samplePin='012345',changedPin='654321';
  globalThis.fetch=async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');attempts.push(JSON.parse(opts.body));return new Response('{}',{status:200})};
  const cookieFrom=(r,name)=>r.headers.getSetCookie().find(x=>x.startsWith(name+'='))?.split(';')[0];
  const signIn=async(trust=false)=>{const {challenge}=await(await req(f,ADMIN,'/api/sign-in',null,'POST',{email:OWNER})).json();const code=attempts.at(-1).text.match(/Your sign-in code: (\d{6})/)[1];return req(f,ADMIN,'/api/verify',null,'POST',{challenge,code,trust})};
@@ -129,7 +129,7 @@ test('admin permanent PIN: fresh email proof, trusted browser, throttling, scope
   const otp=await signIn();assert.equal(otp.status,200);assert.equal(otp.headers.getSetCookie().length,1);
   const owner=cookieFrom(otp,'__Host-lipc_session');assert.ok(owner);
   assert.equal((await(await req(f,ADMIN,'/api/session',owner)).json()).pin_setup_allowed,true);
-  assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',owner,'POST',{pin:samplePin,confirm_pin:'99999999'})).status,400);
+  assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',owner,'POST',{pin:samplePin,confirm_pin:'999999'})).status,400);
   assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',owner,'POST',{pin:samplePin,confirm_pin:samplePin},'https://evil.example')).status,403);
   const setup=await req(f,ADMIN,'/api/admin-pin/setup',owner,'POST',{pin:samplePin,confirm_pin:samplePin});assert.equal(setup.status,200);
   const device=cookieFrom(setup,'__Host-lipc_admin_device');assert.ok(device);assert.match(setup.headers.getSetCookie()[0],/Max-Age=2592000/);
@@ -144,7 +144,7 @@ test('admin permanent PIN: fresh email proof, trusted browser, throttling, scope
   const pinSession=cookieFrom(ok,'__Host-lipc_session');assert.equal((await req(f,ADMIN,'/api/galleries',pinSession)).status,200);
   assert.equal((await req(f,CLIENT,'/api/galleries',pinSession)).status,401);
   assert.equal((await req(f,ADMIN,'/api/admin-pin/setup',pinSession,'POST',{pin:changedPin,confirm_pin:changedPin})).status,403);
-  for(let i=0;i<5;i++)assert.equal((await pinLogin('99999999',device)).status,400);
+  for(let i=0;i<5;i++)assert.equal((await pinLogin('999999',device)).status,400);
   assert.equal((await pinLogin(samplePin,device)).status,429);
   // Recovery stays available after PIN lockout, and the opt-in creates a separate trusted cookie.
   const recovery=await signIn(true);assert.equal(recovery.status,200);assert.equal(recovery.headers.getSetCookie().length,2);

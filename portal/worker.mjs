@@ -28,7 +28,7 @@ const run=(env,q,...p)=>env.DB.prepare(q).bind(...p).run();
 const cookie=(token,maxAge,name='__Host-lipc_session')=>name+'='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+maxAge;
 const cookieValue=(req,name)=>req.headers.get('Cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='))?.slice(name.length+1);
 const TRUST_COOKIE='__Host-lipc_admin_device', TRUST_SECONDS=30*86400;
-const validPin=p=>typeof p==='string'&&/^\d{8}$/.test(p);
+const validPin=p=>typeof p==='string'&&/^\d{6}$/.test(p);
 async function pinDigest(env,addr,salt,pin){return hmac(env,'admin-pin:v1|'+addr+'|'+salt+'|'+pin)}
 async function pinSettings(env,addr){return first(env,'SELECT * FROM admin_pin WHERE email=?',addr)}
 async function trustedDevice(req,env,addr,pin){
@@ -48,7 +48,7 @@ async function issueSession(env,addr,role,{verified=false,pinVersion=null,device
 }
 async function pinSignIn(req,env){
  const data=await readJson(req),addr=email(data.email),pin=data.pin;
- if(!validEmail(addr)||!validPin(pin))fail(400,'Enter your studio email and eight-digit PIN.');
+ if(!validEmail(addr)||!validPin(pin))fail(400,'Enter your studio email and six-digit PIN.');
  if(!await rate(env,'pin:ip:'+(req.headers.get('CF-Connecting-IP')||'unknown')))fail(429,'Please wait a minute and try again, or sign in with an email code.');
  const settings=addr===email(env.PORTAL_ADMIN_EMAIL)?await pinSettings(env,addr):null;
  const device=await trustedDevice(req,env,addr,settings);
@@ -63,7 +63,7 @@ async function pinSignIn(req,env){
 }
 async function setAdminPin(req,env,s){
  const data=await readJson(req);
- if(!validPin(data.pin)||data.pin!==data.confirm_pin)fail(400,'Enter matching eight-digit PINs.');
+ if(!validPin(data.pin)||data.pin!==data.confirm_pin)fail(400,'Enter matching six-digit PINs.');
  if(!s.email_verified_at||s.email_verified_at<Date.now()-10*60000)fail(403,'Sign in with a fresh email code before setting or changing your PIN.');
  const proof=await run(env,'UPDATE sessions SET email_verified_at=NULL WHERE digest=? AND email_verified_at>?',s.digest,Date.now()-10*60000);
  if(proof.meta.changes!==1)fail(403,'Sign in with a fresh email code first.');
