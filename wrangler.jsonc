@@ -45,6 +45,10 @@
       {
         "name": "COMPLIMENTARY_AUTHORIZATIONS",
         "class_name": "ComplimentaryAuthorizations"
+      },
+      {
+        "name": "CONTRACT_DISPATCH",
+        "class_name": "ContractDispatchCoordinator"
       }
     ]
   },
@@ -53,6 +57,12 @@
       "tag": "complimentary-auth-v1",
       "new_sqlite_classes": [
         "ComplimentaryAuthorizations"
+      ]
+    },
+    {
+      "tag": "contract-dispatch-v1",
+      "new_sqlite_classes": [
+        "ContractDispatchCoordinator"
       ]
     }
   ],
