@@ -13,7 +13,7 @@
   ],
   "r2_buckets":[{"binding":"GALLERIES","bucket_name":"lipc-client-galleries"}],
   "ratelimits":[{"name":"AUTH_LIMIT","namespace_id":"30513","simple":{"limit":5,"period":60}}],
-  "vars":{"PORTAL_ADMIN_EMAIL":"kevin@easternlightphoto.com","PORTAL_DELIVERY_ENABLED":"yes","PORTAL_TEST_MODE":"no","PORTAL_PREPARATION_LIVE_FROM":"2026-11-29T03:08:51Z"},
+  "vars":{"PORTAL_ADMIN_EMAIL":"kevincasciano.work@gmail.com","PORTAL_DELIVERY_ENABLED":"yes","PORTAL_TEST_MODE":"no","PORTAL_PREPARATION_LIVE_FROM":"2026-11-29T03:08:51Z"},
   "keep_vars":true,
   "triggers":{"crons":["*/15 * * * *","5,20,35,50 * * * *"]},
   "observability":{"enabled":true,"head_sampling_rate":1}
