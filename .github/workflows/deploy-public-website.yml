@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: 567fd169667786d41f1afd204b2380c7555fbe3c
+          ref: 5e36753db94defb608b0b255222249470dc355fd
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -52,7 +52,7 @@ jobs:
             grep -Fq '#b89a65' "$file"
             ! grep -Eqi '#(e3e1d4|22241f|f1efe5|696c5e)' "$file"
           done
-          node --test test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs
+          node --test test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs test/inquiry-validation.test.mjs
       - name: Verify legacy redirect isolation
         run: |
           node --input-type=module <<'JS'
