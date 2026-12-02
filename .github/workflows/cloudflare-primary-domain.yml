@@ -1,18 +1,21 @@
-name: Attach primary migration domain
+name: Deploy Eastern Light portal domains
 on:
   push:
     branches: [rebrand-cloudflare-audit]
     paths: ['.github/workflows/cloudflare-primary-domain.yml']
 permissions:
   contents: read
+concurrency:
+  group: eastern-light-portal-deployment
+  cancel-in-progress: false
 jobs:
   attach:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     env:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
-      - name: Attach new primary domain without changing old routes
+      - name: Verify new zone and attach portal domains
         shell: bash
         run: |
           set -euo pipefail
@@ -20,34 +23,62 @@ jobs:
           api() {
             local output code; output=$(mktemp); code=$(curl -sS -o "$output" -w "%{http_code}" -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/$1"); if [[ "$code" != 200 ]]; then jq -r '.errors[]? | "Cloudflare error \(.code): \(.message)"' "$output" >&2; rm -f "$output"; return 1; fi; cat "$output"; rm -f "$output"
           }
-          echo "Preflight: retrieving old zone"
-          old=$(api 'zones?name=longislandphotoco.com')
-          echo "Preflight: retrieving new zone"
           new=$(api 'zones?name=easternlightphoto.com')
-          account=$(jq -er '.result[0].account.id' <<< "$old")
+          jq -e '.result|length==1 and .[0].status=="active"' <<< "$new" >/dev/null
+          account=$(jq -er '.result[0].account.id' <<< "$new")
           zone=$(jq -er '.result[0].id' <<< "$new")
           echo "::add-mask::$account"
           echo "::add-mask::$zone"
-          jq -e --arg account "$account" '.result|length==1 and .[0].account.id==$account and .[0].status=="active"' <<< "$new" >/dev/null
-          echo "Preflight: retrieving Worker bindings"
+          echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
           domains=$(api "accounts/$account/workers/domains")
-          jq -e '.result|any(.hostname=="longislandphotoco.com" and .service=="longislandphotoco")' <<< "$domains" >/dev/null
-          existing=$(jq -r '.result[]|select(.hostname=="easternlightphoto.com")|.service' <<< "$domains")
-          if [[ -n "$existing" ]]; then
-            [[ "$existing" == "longislandphotoco" ]] || { echo "Conflicting Worker binding"; exit 1; }
-          else
-            echo "Preflight: checking public DNS for an existing apex destination"
-            for type in A AAAA CNAME; do
-              records=$(dig +short easternlightphoto.com "$type")
-              [[ -z "$records" ]] || { echo "Existing public $type record; refusing replacement"; exit 1; }
-            done
-            payload=$(jq -nc --arg zone "$zone" '{hostname:"easternlightphoto.com",service:"longislandphotoco",zone_id:$zone,enabled:true}')
-            echo "Write: attaching destination domain"
-            result=$(curl -sS -X PUT -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' -d "$payload" "https://api.cloudflare.com/client/v4/accounts/$account/workers/domains")
-            jq -e '.success==true and .result.hostname=="easternlightphoto.com" and .result.service=="longislandphotoco"' <<< "$result" >/dev/null || { jq -r '.errors[]? | "Cloudflare error \(.code): \(.message)"' <<< "$result"; exit 1; }
-          fi
-          echo "Verify: checking both bindings"
+          jq -e '.result|any(.hostname=="easternlightphoto.com" and .service=="longislandphotoco")' <<< "$domains" >/dev/null
+          jq -e '.result|any(.service=="lipc-client-portal")' <<< "$domains" >/dev/null
+          for host in clients.easternlightphoto.com admin.easternlightphoto.com; do
+            existing=$(jq -r --arg h "$host" '.result[]|select(.hostname==$h)|.service' <<< "$domains")
+            if [[ -n "$existing" ]]; then
+              [[ "$existing" == lipc-client-portal ]] || { echo "Conflicting Worker binding: $host"; exit 1; }
+            else
+              for type in A AAAA CNAME; do
+                records=$(dig +short "$host" "$type")
+                [[ -z "$records" ]] || { echo "Existing public $type record for $host; refusing replacement"; exit 1; }
+              done
+              payload=$(jq -nc --arg host "$host" --arg zone "$zone" '{hostname:$host,service:"lipc-client-portal",zone_id:$zone,enabled:true}')
+              result=$(curl -sS -X PUT -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' -d "$payload" "https://api.cloudflare.com/client/v4/accounts/$account/workers/domains")
+              jq -e --arg h "$host" '.success==true and .result.hostname==$h and .result.service=="lipc-client-portal"' <<< "$result" >/dev/null || { jq -r '.errors[]? | "Cloudflare error \(.code): \(.message)"' <<< "$result"; exit 1; }
+            fi
+          done
           updated=$(api "accounts/$account/workers/domains")
-          jq -e '.result|any(.hostname=="longislandphotoco.com" and .service=="longislandphotoco")' <<< "$updated" >/dev/null
-          jq -e '.result|any(.hostname=="easternlightphoto.com" and .service=="longislandphotoco")' <<< "$updated" >/dev/null
-          echo "Primary domain attached and existing website preserved"
+          for host in clients.easternlightphoto.com admin.easternlightphoto.com; do
+            jq -e --arg h "$host" '.result|any(.hostname==$h and .service=="lipc-client-portal")' <<< "$updated" >/dev/null
+            echo "Verified Worker domain: $host"
+          done
+      - uses: actions/checkout@v4
+        with:
+          ref: a7765f786c6633c0879bff661756a7fcd135d347
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test portal
+        working-directory: portal
+        run: npm run build
+      - name: Apply additive database migrations and deploy portal
+        working-directory: portal
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 d1 migrations apply lipc-client-portal --remote
+          npx --yes wrangler@4 deploy
+      - name: Verify production host and access controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          for role in clients admin; do
+            host="$role.easternlightphoto.com"
+            curl --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 -fsS "https://$host/" | grep -q 'Eastern Light Photography'
+            curl --retry 3 --retry-all-errors --max-time 15 -fsS "https://$host/api/session" | jq -e '.signed_in==false' >/dev/null
+            echo "$host branded shell and anonymous session verified"
+          done
+          test "$(curl -sS -o /dev/null -w '%{http_code}' https://admin.easternlightphoto.com/api/email)" = 401
+          echo "Admin inbox is not accessible without an authenticated session."
