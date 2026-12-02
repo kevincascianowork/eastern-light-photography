@@ -103,5 +103,10 @@ jobs:
       - name: Verify live approval endpoint refuses unauthorized dispatch
         run: |
           set -euo pipefail
-          status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST https://easternlightphoto.com/api/contract-approval)
+          for attempt in {1..12}; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST https://easternlightphoto.com/api/contract-approval)
+            echo "Unauthenticated approval HTTP $status"
+            if [ "$status" = 401 ]; then break; fi
+            sleep 5
+          done
           test "$status" = 401
