@@ -1,0 +1,29 @@
+name: Booking webhook diagnostic
+on:
+  push:
+    branches: [rebrand-cloudflare-audit]
+    paths: ['.github/workflows/booking-sync-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Inspect recent booking webhook telemetry without payloads
+        run: |
+          set -euo pipefail
+          z=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" 'https://api.cloudflare.com/client/v4/zones?name=easternlightphoto.com')
+          account=$(jq -er '.result|select(length==1)|.[0].account.id' <<< "$z")
+          echo "::add-mask::$account"
+          to=$(date +%s%3N)
+          from=$((to-3600000))
+          jq -n --argjson from "$from" --argjson to "$to" '{queryId:"booking-sync-incident",timeframe:{from:$from,to:$to},view:"events",limit:100,parameters:{filters:[{key:"$metadata.service",operation:"eq",type:"string",value:"longislandphotoco"},{key:"$metadata.message",operation:"includes",type:"string",value:"Complimentary booking requires valid authorization"}],filterCombination:"and"}}' > /tmp/query.json
+          status=$(curl -sS -o /tmp/result.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' -d @/tmp/query.json "https://api.cloudflare.com/client/v4/accounts/$account/workers/observability/telemetry/query")
+          echo "Authorization diagnostic HTTP $status"
+          jq '{success,errors:[.errors[]?.code],count:(.result.events.count // .result.events.events|length),events:[.result.events.events[]?|{timestamp,authorizationFailure:true}]}' /tmp/result.json
+          jq '.parameters.filters[1]={key:"$metadata.trigger",operation:"includes",type:"string",value:"/api/booking-webhook"}' /tmp/query.json >/tmp/query2.json
+          status=$(curl -sS -o /tmp/result2.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' -d @/tmp/query2.json "https://api.cloudflare.com/client/v4/accounts/$account/workers/observability/telemetry/query")
+          echo "Webhook diagnostic HTTP $status"
+          jq '{success,errors:[.errors[]?.code],events:[.result.events.events[]?|{timestamp,status:(."$workers".event.response.status // ."$metadata".statusCode // null),outcome:."$workers".outcome}]}' /tmp/result2.json
