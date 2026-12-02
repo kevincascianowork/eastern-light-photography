@@ -1,0 +1,23 @@
+name: Audit Eastern Light BIMI readiness
+on:
+  push:
+    branches: [rebrand-cloudflare-audit]
+    paths: ['.github/workflows/eastern-light-bimi-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read public DNS authentication policy and BIMI
+        shell: bash
+        run: |
+          set -euo pipefail
+          for label in _dmarc default._bimi resend._domainkey; do
+            echo "Public TXT: $label.easternlightphoto.com"
+            dig +short +time=5 +tries=2 TXT "$label.easternlightphoto.com"
+          done
+          echo "Public sending domain CNAMEs:"
+          dig +short +time=5 +tries=2 CNAME send.easternlightphoto.com
+          dig +short +time=5 +tries=2 CNAME rsend.easternlightphoto.com
