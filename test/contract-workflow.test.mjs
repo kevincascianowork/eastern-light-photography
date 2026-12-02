@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {syncContracts,bookingWebhook} from '../booking-webhook.mjs';
 import {issueComplimentary,FAMILY_EVENT_ID} from '../complimentary.mjs';
 const rt=v=>({rich_text:[{text:{content:v}}]}),sel=name=>({select:{name}}),date=start=>({date:{start}});
-const client='qa-client@example.invalid',sender='qa-studio@example.invalid',now=Date.now();
+const client='qa-client@example.invalid',sender='kevincasciano.work@gmail.com',now=Date.now();
 const env={SIGNWELL_MODE:'live',SIGNWELL_API_KEY:'mock-only',NOTION_TOKEN:'mock-only',SIGNWELL_SENDER_EMAIL:sender,SIGNWELL_PHOTOGRAPHER_NAME:'QA Studio',SIGNWELL_AGREEMENT_APPROVED:'yes',SIGNWELL_LIVE_FROM:new Date(now-86400000).toISOString(),CAL_WEBHOOK_SECRET:'isolated-test-key',CONFIRMATION_LIMIT:{limit:async()=>({success:true})}};
 test('isolated complimentary booking, approval, two signed roles and idempotent reconciliation',async()=>{
  const uid='qa-family-flow',row={id:crypto.randomUUID(),properties:{'Booking UID':rt(uid),'Booking status':sel('Confirmed'),'Client name':rt('QA Client'),'Client email':{email:client},'Session type':rt('Individual headshots'),'Shoot date':{date:{start:new Date(now+86400000).toISOString(),end:new Date(now+88200000).toISOString()}},'Final project price':{number:0},Deposit:{number:0},'Total received':{number:0},'Payment status':sel('Not requested'),'Price before discount':{number:200},'Discount amount':{number:200},'Discount code':rt('QA-WAIVER'),'Discount status':rt('Applied'),'Discount terms':rt('100% off agreed project total'),'Complimentary booking authorization':rt('cal-comp-v1:'+uid),'Complimentary approved on':date(new Date(now).toISOString()),'Contract status':sel('Not sent'),Location:rt('QA only'),'Scope of work':rt('QA headshot'),Deliverables:rt('QA image'),'Usage license':rt('QA use'),'Licensing restrictions':rt('No distribution'),'Delivery timeframe':rt('QA only'),'Special agreements':rt('Nonbinding isolated test'),'Approved for contract distribution':{checkbox:false}}};
@@ -17,8 +17,8 @@ test('isolated complimentary booking, approval, two signed roles and idempotent 
    return Response.json(row);
   }
   assert.equal(u.hostname,'www.signwell.com','all provider requests isolated');
-  if(method==='POST'&&u.pathname.endsWith('/documents')){creates++;assert.equal(body.recipients.length,2);assert.ok(body.files[0].file_base64);doc={...body,id:crypto.randomUUID(),status:'Draft'};if(interrupt)row.properties['Approved for contract distribution'].checkbox=false;return Response.json(doc);}
-  assert.ok(doc);if(method==='POST'&&u.pathname.endsWith('/send')){sends++;doc.status='Sent';}
+  if(method==='POST'&&u.pathname.endsWith('/documents')){creates++;assert.equal(body.recipients.length,2);assert.equal(body.recipients[0].email,client);assert.equal(body.recipients[1].email,sender);assert.equal(body.custom_requester_email,'kevin@easternlightphoto.com');assert.equal(body.custom_requester_name,'Eastern Light Photography');assert.match(body.message,/kevin@easternlightphoto\.com/);assert.ok(!body.message.includes(sender));assert.ok(body.files[0].file_base64);doc={...body,id:crypto.randomUUID(),status:'Draft'};if(interrupt)row.properties['Approved for contract distribution'].checkbox=false;return Response.json(doc);}
+  assert.ok(doc);if(method==='POST'&&u.pathname.endsWith('/send')){sends++;assert.equal(body.custom_requester_email,'kevin@easternlightphoto.com');assert.match(body.message,/kevin@easternlightphoto\.com/);assert.ok(!body.message.includes(sender));doc.status='Sent';}
   return Response.json(doc);
  };
  const state=()=>row.properties['Contract status'].select.name;
