@@ -6,9 +6,7 @@
   "preview_urls": false,
   "routes": [
     {"pattern":"clients.easternlightphoto.com","custom_domain":true},
-    {"pattern":"admin.easternlightphoto.com","custom_domain":true},
-    {"pattern":"clients.longislandphotoco.com","custom_domain":true},
-    {"pattern":"admin.longislandphotoco.com","custom_domain":true}
+    {"pattern":"admin.easternlightphoto.com","custom_domain":true}
   ],
   "d1_databases": [
     {"binding":"DB","database_name":"lipc-client-portal","database_id":"16214975-01c6-4f6b-b899-872c77ead15f","migrations_dir":"migrations"}

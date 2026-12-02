@@ -1,4 +1,4 @@
-# Long Island Photo Co. — private delivery portal
+# Eastern Light Photography — private delivery portal
 
 Separate Worker, deployed from branch `client-portal`, project root `portal`. The existing main branch, website Worker, Cal/SignWell workflows, and public contact forms are not modified. Never place credentials, client files, or gallery data in GitHub.
 
@@ -23,7 +23,7 @@ Separate Worker, deployed from branch `client-portal`, project root `portal`. Th
 
 Secret values must never be committed or sent through chat. Existing encrypted values in another Worker are not automatically shared. Use a separate restricted key or securely re-enter an existing authorized key. `keep_vars` preserves dashboard-configured text variables across deploys. Live delivery defaults to off when absent. Production Wrangler config enables live delivery and disables test mode, preserving the existing encrypted secrets. The admin dashboard warns if the live flag or required payment/Notion bindings are missing. Existing isolated tests are retained for archive/deletion only, excluded from client listings and delivery jobs.
 
-6. Add Cloudflare Access protection for **admin.longislandphotoco.com only**, allow only the owner's studio email, use one-time PIN, no bypass policies. The admin Worker independently requires either a fresh app email code or an eight-digit PIN on a previously email-verified, trusted browser; client cookies never authorize admin access. Do not put Cloudflare Access in front of the client hostname.
+6. Add Cloudflare Access protection for **admin.easternlightphoto.com only**, allow only the owner's studio email, use one-time PIN, no bypass policies. The admin Worker independently requires either a fresh app email code or an eight-digit PIN on a previously email-verified, trusted browser; client cookies never authorize admin access. Do not put Cloudflare Access in front of the client hostname.
 7. Confirm runtime bindings DB, GALLERIES, AUTH_LIMIT and scheduled trigger every 15 minutes. Verify no public development or custom-domain access on the R2 bucket.
 
 ## Administrator PIN
@@ -95,6 +95,6 @@ Four system-managed fields in the existing Shoots & Projects data source: First 
 
 ## Eastern Light portal domains and business inbox
 
-Canonical hosts: https://clients.easternlightphoto.com and https://admin.easternlightphoto.com. Keep both legacy hosts attached while old gallery links remain in circulation. New links use the canonical client host; existing gallery IDs, database, objects and credentials stay unchanged. Do not retire old DNS until legacy links have been reconciled and clients notified as necessary.
+Canonical hosts: https://clients.easternlightphoto.com and https://admin.easternlightphoto.com. The old hosts are not required by the deployment configuration. Existing test galleries and records are preserved; new links use the canonical client host. Old hostname support in the Worker is transitional only and old DNS may expire after production smoke tests.
 
 The authenticated studio portal's Email screen lists Resend emails addressed to inquiry@easternlightphoto.com, shows plain text and attachment names, and supports explicit threaded replies. Configure a separate RESEND_INBOX_API_KEY secret if the existing send-only key rejects GET requests. No additional subscription is required within provider quota. The inbox is provider-backed and limited by Resend retention; it is not yet a durable archive or automatic Notion ingestion system. Never put credentials or incoming message contents in logs. Verify receiving MX and sending DNS before cutting over Gmail. Keep existing OTP and recovery email configuration intact.
