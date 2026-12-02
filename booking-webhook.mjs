@@ -477,7 +477,7 @@ async function syncContract(env,row,now,mode){
  const saved=await notion(env,'pages/'+row.id,'GET');
  if(swText(saved.properties,'Contract document ID')===doc.id)return syncContract(env,saved,Date.now(),mode);
 }
-export async function syncContracts(env,now=Date.now(),dispatchOnly=false){
+async function syncContractsDirect(env,now=Date.now(),dispatchOnly=false){
  const mode=env.SIGNWELL_MODE;
  console.info('Contract scheduler configuration',JSON.stringify({modeTest:mode==='test',modeLive:mode==='live',signwellKeyPresent:Boolean(env.SIGNWELL_API_KEY),notionTokenPresent:Boolean(env.NOTION_TOKEN),testRecipientMatches:env.SIGNWELL_TEST_EMAIL==='kevincatizone@gmail.com',photographerNamePresent:Boolean(String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim())}));
  if(!['test','live'].includes(mode)||!env.SIGNWELL_API_KEY||!env.NOTION_TOKEN)return;
@@ -498,3 +498,36 @@ export async function sendDueReminders(env,now=Date.now()){
 }
 
 export {finalContractData,finalFingerprint,approvalGate,sendBlocked};
+
+/* One serialized writer for both the Notion webhook and minute-level fallback.
+   Read current Notion state on every run; never use webhook properties as approval evidence. */
+export class ContractDispatchCoordinator {
+ constructor(state,env){this.env=env;this.tail=Promise.resolve();}
+ async fetch(request){
+  if(request.method!=='POST')return json({ok:false},405);
+  const {dispatchOnly}=await request.json();
+  const run=this.tail.then(()=>syncContractsDirect(this.env,Date.now(),dispatchOnly===true));
+  this.tail=run.catch(()=>{});
+  try{await run;return json({ok:true});}catch(e){console.error('Contract coordinator failed',e?.name);return json({ok:false},503);}
+ }
+}
+export async function syncContracts(env,now=Date.now(),dispatchOnly=false){
+ if(!env.CONTRACT_DISPATCH)return syncContractsDirect(env,now,dispatchOnly);
+ const id=env.CONTRACT_DISPATCH.idFromName('contract-writer-v1');
+ const r=await env.CONTRACT_DISPATCH.get(id).fetch('https://contract-dispatch.internal/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dispatchOnly})});
+ if(!r.ok)throw Error('Contract coordinator unavailable');
+}
+const APPROVAL_WEBHOOK_HASH='046f8b2714d8bcf199507a7f714c57e48e2a615890e2e6841a281d5c0b5de097';
+export async function contractApprovalWebhook(request,env,ctx){
+ if(request.method!=='POST')return json({ok:false},405);
+ const provided=request.headers.get('X-Eastern-Approval')||'';
+ if(!/^[a-f0-9]{64}$/.test(provided))return json({ok:false},401);
+ const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(provided)));
+ const expected=Uint8Array.from(APPROVAL_WEBHOOK_HASH.match(/../g),x=>parseInt(x,16));
+ let diff=0;for(let i=0;i<32;i++)diff|=digest[i]^expected[i];
+ if(diff!==0)return json({ok:false},401);
+ if(!env.CONTRACT_DISPATCH||!env.NOTION_TOKEN||!env.SIGNWELL_API_KEY)return json({ok:false},503);
+ // Ignore body: Notion is authoritative; no client data required in webhook.
+ ctx.waitUntil(syncContracts(env,Date.now(),true).catch(e=>console.error('Approval webhook dispatch failed',e?.name)));
+ return json({ok:true,queued:true},202);
+}
