@@ -239,6 +239,37 @@ dialog img{display:block;object-fit:contain;max-width:91vw;max-height:82vh;margi
 .discount-claim input{max-width:220px}
 .discount-claim .actions{flex-wrap:wrap}
 .discount-form .actions{flex-wrap:wrap}
+/* Eastern Light correspondence — editorial, compact, independent mailbox design. */
+.mail-workspace{max-width:1600px;margin:26px auto 48px;padding:0 24px;font-size:14px}
+.mail-header{display:grid;grid-template-columns:minmax(180px,1fr) minmax(260px,2fr) auto;align-items:center;gap:24px;padding:8px 0 22px;border-bottom:1px solid var(--line)}
+.mail-header h1{font-size:38px;margin:0}.mail-header .kicker{font-size:9px;margin:0 0 7px}
+.mail-search{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #cbcabe;padding:5px 10px;max-width:720px}
+.mail-search span{font-size:24px;color:#736f60}.mail-search input{border:0!important;background:transparent!important;min-height:34px!important;padding:6px!important;outline:none}
+.mail-search-btn{min-height:34px;background:#e9e6dc;border:0;color:#35382f;padding:6px 12px}
+.mail-header-status{display:flex;align-items:center;gap:7px;color:#666b5e;font-size:12px;white-space:nowrap}
+.mail-status-dot{width:7px;height:7px;border-radius:50%;background:#5b795c}
+.mail-grid{display:grid;grid-template-columns:235px minmax(0,1fr);min-height:calc(100vh - 240px);border:1px solid var(--line);border-top:0;background:#fff}
+.mail-sidebar{background:#f0eee6;border-right:1px solid #d8d5c9;padding:20px 12px;display:flex;flex-direction:column;gap:3px}
+.mail-section-label{font-size:10px;font-weight:700;letter-spacing:.15em;color:#74766c;padding:13px 10px 6px}
+.mail-compose-button{margin:2px 4px 12px;background:#2b3027;color:#f8f6ef;border:0;min-height:44px;justify-content:flex-start;padding-left:18px;font-size:14px}
+.mail-account,.mail-folder{border:0;background:transparent;color:#4a4d42;justify-content:flex-start;gap:9px;text-align:left;padding:8px 10px;min-height:40px;font-weight:500}
+.mail-account:hover,.mail-folder:hover,.mail-folder.active,.mail-account.active{background:#deddd0;color:#22251e}
+.mail-account.active,.mail-folder.active{box-shadow:inset 3px 0 #777b62;font-weight:700}
+.mail-avatar{display:inline-flex;width:29px;height:29px;min-width:29px;align-items:center;justify-content:center;border:1px solid #c1bca8;background:#dcd7c5;color:#4c4d40;font:600 12px Arial}
+.mail-account-name{flex:1;min-width:0;line-height:1.15;text-transform:capitalize}.mail-account-name small{display:block;font-size:9px;letter-spacing:-.03em;color:#757868;font-weight:400;text-transform:none;margin-top:3px}
+.mail-count{font-size:11px;color:#50624c}.mail-folder-icon{font-size:18px;width:23px;color:#777a69;text-align:center}
+.mail-sidebar-foot{margin-top:auto;padding:16px 9px 4px;border-top:1px solid #d6d3c6;display:grid;gap:8px}.mail-sidebar-foot>span{font-size:9px;letter-spacing:.15em;color:#787a6e}.mail-provider-link{font-size:12px;text-decoration:underline;color:#555b4c}.mail-back{background:transparent;border:0;padding:8px 0;color:#4a5043;justify-content:flex-start;font-size:12px}
+.mail-main{min-width:0;background:#fff}.mail-pane{min-height:100%;display:flex;flex-direction:column}.mail-list-heading{padding:24px 26px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px}.mail-list-heading h2{font-size:34px;margin:0}.mail-list-heading .kicker{font-size:10px;margin:0 0 6px}.mail-list-count{font-size:12px;color:#777a70}
+.mail-toolbar{background:#f8f7f2;border-top:1px solid #e0ded4;border-bottom:1px solid #e0ded4;padding:8px 18px;display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;min-height:50px}.mail-toolbar-group{display:flex;gap:4px;align-items:center;flex-wrap:wrap}.mail-tool{background:transparent;border:1px solid #d1d0c4;color:#4a4e43;min-height:32px;padding:5px 10px;font-size:12px;font-weight:500}.mail-tool:hover{background:#e6e5da}.mail-primary{background:#30362b;border:0;color:white;min-height:38px;padding:8px 18px}.mail-toolbar-meta,.mail-selected{color:#6b6f63;font-size:12px}
+.mail-list-labels{display:grid;grid-template-columns:68px minmax(130px,1.1fr) minmax(160px,2.2fr) 75px;gap:12px;padding:10px 20px;background:#faf9f5;color:#777b70;font-size:10px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;border-bottom:1px solid #e6e5dc}
+.mail-list input[type=checkbox]{accent-color:#666f58;width:16px;height:16px;margin:0;cursor:pointer}.mail-row{display:flex;align-items:center;gap:10px;padding:0 20px;border-bottom:1px solid #e9e8e0;min-height:59px;background:#f9f9f6}.mail-row.unread{background:#fff;border-left:3px solid #75836a;padding-left:17px}.mail-row:hover{background:#f1f0e9}.mail-row-tools{display:flex;align-items:center;gap:7px;width:58px;flex-shrink:0}.mail-star{min-height:28px;width:27px;padding:0;background:transparent;color:#8b8c81;border:0;font-size:22px}.mail-star.starred{color:#9a793b}
+.mail-row-content{width:100%;display:grid;grid-template-columns:minmax(130px,1.1fr) minmax(160px,2.2fr) 75px;gap:12px;align-items:center;justify-content:stretch;text-align:left;min-height:58px;padding:10px 0;border:0;background:transparent;color:#33372d;font-weight:400}
+.mail-row.unread .mail-row-person,.mail-row.unread .mail-row-subject>span{font-weight:700}.mail-row-person,.mail-row-subject{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mail-row-person small{display:block;color:#777c70;font-size:10px;font-weight:400;margin-top:3px}.mail-row-subject>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mail-row-date{text-align:right;font-size:12px;color:#6c7065}.mail-state{display:inline-block;margin-left:6px;font-size:9px;color:#6b755f;padding:2px 4px;background:#e9ebe2}
+.mail-label{display:inline-flex;background:#ece9d9;color:#646450;gap:4px;padding:2px 6px;margin:2px 4px;font-size:11px;border:0;min-height:20px}.mail-empty{min-height:260px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px;gap:10px;color:#787a6e}.mail-empty>span{font-size:30px}.mail-empty h3{font:400 27px var(--serif);color:#41473a;margin:0}.mail-empty p{max-width:420px;margin:0}
+.mail-pagination{display:flex;align-items:center;gap:8px;padding:16px 20px;flex-wrap:wrap;color:#828477}.mail-pagination small{margin-left:auto;font-size:11px}
+.mail-reading-content{padding:28px 34px;max-width:1050px}.mail-reading-content h2{font-size:36px;margin:5px 0 22px;overflow-wrap:anywhere}.mail-reading .mail-toolbar{justify-content:flex-start}.mail-sender{display:flex;align-items:flex-start;gap:12px;border-bottom:1px solid #e3e1d7;padding:0 0 18px;flex-wrap:wrap}.mail-sender p{font-size:12px;color:#6b6e64;margin:2px 0}.mail-reading-date{margin-left:auto;color:#787b6c}.mail-label-row{display:flex;align-items:center;gap:5px;margin-top:12px;flex-wrap:wrap}.mail-label-row input{max-width:150px;min-height:32px!important;font-size:12px}.mail-message-body{font:14px/1.7 Arial,Helvetica,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;margin:24px 0;color:#30362f;min-height:100px}.mail-reply-actions,.mail-compose-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:18px;border-top:1px solid #e5e2d8}.mail-attachments{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}.mail-attachments h3{width:100%;font-size:12px;letter-spacing:.1em;text-transform:uppercase}.mail-attachment{background:#f0eee4;border:1px solid #d8d3c4;color:#444a3e;font-size:12px}
+.mail-compose-fields{padding:0 26px 26px}.mail-compose-field{display:grid;grid-template-columns:64px 1fr;align-items:center;border-bottom:1px solid #deddd4;gap:10px;color:#73776b;padding:4px 0;font-size:12px}.mail-compose-field input,.mail-compose-field select{background:white!important;border:0!important;min-height:36px!important}.mail-compose-body{width:100%;border:0;background:#fff;resize:vertical;font:15px/1.7 Arial,Helvetica,sans-serif;padding:18px 8px;color:#30362f;min-height:290px;outline-color:#a9ad9b}.mail-file-label{display:flex;align-items:center;gap:10px;color:#75796d;font-size:12px;flex-wrap:wrap}.mail-file-label input{width:auto!important;max-width:100%;font-size:12px}.mail-remove{font-size:12px;color:#626454;background:transparent;border:0;min-height:16px;padding:0 4px}
+@media(max-width:800px){.mail-workspace{padding:0 12px;margin-top:14px}.mail-header{grid-template-columns:1fr auto;gap:12px}.mail-search{grid-column:1/-1;grid-row:2}.mail-grid{grid-template-columns:1fr}.mail-sidebar{border-right:0;border-bottom:1px solid #d8d5c9;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;padding:8px;gap:4px}.mail-section-label,.mail-account-name small,.mail-account .mail-avatar{display:none}.mail-sidebar-foot{display:flex;margin:0;padding:0;border:0}.mail-sidebar-foot>span,.mail-provider-link{display:none}.mail-compose-button{margin:0;min-height:36px;padding:8px 12px}.mail-account,.mail-folder{min-height:32px;padding:5px 8px;font-size:12px}.mail-folder-icon{display:none}.mail-list-heading{padding:18px 14px}.mail-list-heading h2,.mail-header h1{font-size:29px}.mail-list-labels{display:none}.mail-row{padding:0 12px;gap:5px}.mail-row.unread{padding-left:9px}.mail-row-tools{width:43px;gap:3px}.mail-row-content{grid-template-columns:minmax(0,1fr) 55px;gap:5px;min-height:75px}.mail-row-subject{grid-row:2;grid-column:1}.mail-row-date{grid-column:2;grid-row:1}.mail-reading-content{padding:20px 16px}.mail-reading-content h2{font-size:28px}.mail-compose-fields{padding:0 15px 20px}.mail-pagination small{margin-left:0}}
 `;
 export const script=String.raw`
 'use strict';
@@ -439,22 +470,107 @@ const bytes=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/
 const adminStatus=g=>g.deleting_at?'Deletion pending':g.archived_at?'Archived':g.test_retired?'Retired test':g.state==='revoked'?'Revoked':g.state==='draft'?'Draft':g.expires_at&&g.expires_at<=Date.now()?'Expired':g.access_override==='hold'?'Access on hold':g.state==='ready'?'Awaiting payment':g.available?(g.notified_at?'Delivered':'Released'):'Access on hold';
 const filters=[['active','Active galleries'],['all','All galleries'],['Draft','Draft'],['Awaiting payment','Awaiting payment'],['Delivered','Delivered'],['Released','Released'],['Expired','Expired'],['Archived','Archived'],['Retired test','Retired test'],['Revoked','Revoked'],['Access on hold','Access on hold'],['Deletion pending','Deletion pending']];
 let adminFilter='active',adminQuery='';
-async function adminInbox(after=null){
- const q=after?'?after='+encodeURIComponent(after):'';
- let data;try{data=await api('/email'+q)}catch(e){clear(hero('STUDIO / EMAIL','Business inbox.','Email connection needs attention.',[button('Gallery management',safeNavigate(adminHome),'secondary'),button('Retry',safeNavigate(()=>adminInbox()),'secondary')]),frame(notice(e.message,true),link('Open Resend inboxes','https://resend.com/inboxes','button secondary')));return}
- const {messages,next}=data;
- const search=el('input',{type:'search',placeholder:'Search this page by sender or subject','aria-label':'Search email'}),rows=el('div',{});
- function render(){const term=search.value.toLowerCase();rows.replaceChildren(...messages.filter(m=>(m.from+' '+m.subject+' '+m.address).toLowerCase().includes(term)).map(m=>el('section',{class:'control-section'},el('h3',{},m.subject),el('p',{class:'muted'},m.from+' → '+m.address+' · '+day(m.created_at)),button('Read message',safeNavigate(()=>adminEmail(m.id)),'secondary'))));}
- search.addEventListener('input',render);render();
- clear(hero('STUDIO / EMAIL','Business inbox.','Messages addressed to inquiry, help, kevin and scheduling @easternlightphoto.com.',[button('Gallery management',safeNavigate(adminHome),'secondary'),button('Refresh',safeNavigate(()=>adminInbox()),'secondary')]),frame(search,messages.length?rows:empty('No messages on this page.','New business email will appear when received by Resend.'),next?button('Older messages',safeNavigate(()=>adminInbox(next)),'secondary'):null,after?button('Newest messages',safeNavigate(()=>adminInbox()),'secondary'):null));
+const studioAccounts=['kevin','inquiry','help','scheduling'].map(x=>x+'@easternlightphoto.com');
+const studioFolders=[['inbox','Inbox','▣'],['unread','Unread','●'],['starred','Starred','☆'],['sent','Sent','↗'],['drafts','Drafts','▤'],['all','All mail','≡'],['archive','Archive','↓'],['spam','Spam','!'],['trash','Trash','×']];
+let mailView={account:'all',folder:'inbox',q:'',offset:0,after:null},mailGeneration=0,mailData=null,mailSelected=new Map(),mailDetail=null;
+const mailAddress=a=>a==='all'?'All accounts':a.split('@')[0];
+const mailPath=m=>'/email/workspace/message/'+m.direction+'/'+m.id+'?account='+encodeURIComponent(m.account);
+const mailActionPath=(m,action)=>'/email/workspace/message/'+m.direction+'/'+m.id+'/'+action+'?account='+encodeURIComponent(m.account);
+const mailStamp=v=>{try{const d=new Date(v);return new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'America/New_York'}).format(d)}catch{return ''}};
+const mailPerson=m=>m.direction==='out'||m.direction==='draft'?(m.to||[]).join(', ')||'No recipient':m.from||'Unknown sender';
+const mailKey=m=>m.direction+'|'+m.id+'|'+m.account;
+const mailBtn=(label,fn,kind='mail-tool')=>button(label,safeNavigate(fn),kind);
+function mailSwitch(patch){mailView={...mailView,...patch,offset:0,after:null};mailSelected.clear();mailDetail=null;return adminInbox()}
+function mailSidebar(counts={}){
+ return el('aside',{class:'mail-sidebar'},
+  el('div',{class:'mail-section-label'},'WORKSPACE'),
+  mailBtn('+  Compose',()=>mailCompose(), 'mail-compose-button'),
+  el('div',{class:'mail-section-label'},'ACCOUNTS'),
+  ...['all',...studioAccounts].map(a=>el('button',{type:'button',class:'mail-account '+(mailView.account===a?'active':''),onclick:safeNavigate(()=>mailSwitch({account:a})), 'aria-current':mailView.account===a?'page':null},el('span',{class:'mail-avatar'},a==='all'?'EL':a[0].toUpperCase()),el('span',{class:'mail-account-name'},mailAddress(a),a==='all'?null:el('small',{},'@easternlightphoto.com')),el('span',{class:'mail-count'},a==='all'?Object.values(counts).reduce((n,v)=>n+v,0)||'':counts[a]||''))),
+  el('div',{class:'mail-section-label'},'MAILBOX'),
+  ...studioFolders.map(([id,name,icon])=>el('button',{type:'button',class:'mail-folder '+(mailView.folder===id?'active':''),onclick:safeNavigate(()=>mailSwitch({folder:id})), 'aria-current':mailView.folder===id?'page':null},el('span',{class:'mail-folder-icon','aria-hidden':'true'},icon),name)),
+  el('div',{class:'mail-sidebar-foot'},el('span',{},'PRIVATE STUDIO MAIL'),link('Resend dashboard','https://resend.com/inboxes','mail-provider-link'),mailBtn('← Gallery management',adminHome,'mail-back'))
+ );
 }
-async function adminEmail(id){
- const m=await api('/email/'+id),status=notice(),draft=el('textarea',{rows:8,placeholder:'Write your reply…',maxlength:8000,'aria-label':'Reply text'}),send=button('Send reply',async()=>{
-  if(!draft.value.trim()){status.textContent='Enter a reply.';return}
-  if(!confirm('Send this reply from '+m.address+' to '+m.from+'?'))return;
-  send.disabled=true;try{const r=await api('/email/'+id+'/reply','POST',{text:draft.value});status.textContent='Accepted by Resend. Reference: '+r.id;draft.value=''}catch(e){status.textContent=e.message}finally{send.disabled=false}
- });
- clear(hero('STUDIO / EMAIL',m.subject,m.from+' → '+m.address,[button('Inbox',safeNavigate(()=>adminInbox()),'secondary')]),frame(el('section',{class:'control-section'},el('p',{class:'muted'},day(m.created_at)),el('pre',{class:'email-body'},m.text||'No plain-text body. HTML-only messages can be viewed in the Resend dashboard.'),m.attachments.length?el('p',{class:'muted'},'Attachments: '+m.attachments.map(a=>a.name).join(', ')+' — view in Resend.'):null),el('section',{class:'control-section'},el('h2',{},'Reply'),draft,send,status)));
+function mailShell(content,counts={}){
+ const search=el('input',{type:'search','aria-label':'Search mail',placeholder:'Search sender, recipient, subject or label',value:mailView.q});
+ const form=el('form',{class:'mail-search',onsubmit:e=>{e.preventDefault();mailSwitch({q:search.value.trim()})}},el('span',{'aria-hidden':'true'},'⌕'),search,button('Search',()=>mailSwitch({q:search.value.trim()}),'mail-search-btn'));
+ clear(el('section',{class:'mail-workspace'},el('header',{class:'mail-header'},el('div',{},el('p',{class:'kicker'},'EASTERN LIGHT / CORRESPONDENCE'),el('h1',{},'Studio mail.')),form,el('div',{class:'mail-header-status'},el('span',{class:'mail-status-dot'}),'Private mailbox')),
+ el('div',{class:'mail-grid'},mailSidebar(counts),el('section',{class:'mail-main'},content))));
+}
+function mailToolbar(){
+ const n=mailSelected.size;
+ return el('div',{class:'mail-toolbar'},
+ el('div',{class:'mail-toolbar-group'},mailBtn('↻ Refresh',()=>{mailView={...mailView,offset:0,after:null};return adminInbox()}),n?el('span',{class:'mail-selected'},n+' selected'):null,
+ ...(!n?[]:[mailBtn('Archive',()=>mailBulk({folder:'archive'})),mailBtn('Trash',()=>mailBulk({folder:'trash'})),mailBtn('Mark read',()=>mailBulk({seen:true})),mailBtn('Mark unread',()=>mailBulk({seen:false})),mailBtn('Spam',()=>mailBulk({folder:'spam'})),mailView.folder==='trash'||mailView.folder==='spam'||mailView.folder==='archive'?mailBtn('Restore',()=>mailBulk({folder:'inbox'})):null])),
+ el('span',{class:'mail-toolbar-meta'},mailView.q?'Search: '+mailView.q:mailAddress(mailView.account)));
+}
+async function mailBulk(patch){
+ const selected=Array.from(mailSelected.values());if(!selected.length)return;
+ if(patch.folder==='trash'&&!confirm('Move '+selected.length+' message(s) to Trash? They can be restored.'))return;
+ for(const m of selected)await api(mailActionPath(m,'state'),'POST',patch);
+ mailSelected.clear();await adminInbox();
+}
+async function mailUpdate(m,patch){await api(mailActionPath(m,'state'),'POST',patch);Object.assign(m,patch);return adminInbox()}
+function mailRows(data){
+ const title=studioFolders.find(x=>x[0]===mailView.folder)?.[1]||'Inbox';
+ const toolbar=el('div',{}),rows=el('div',{class:'mail-list'});
+ function refreshToolbar(){toolbar.replaceChildren(mailToolbar())}
+ refreshToolbar();
+ const head=el('div',{class:'mail-list-heading'},el('div',{},el('p',{class:'kicker'},mailAddress(mailView.account)),el('h2',{},title)),el('span',{class:'mail-list-count'},data.messages.length+' messages'));
+ const isDraft=mailView.folder==='drafts';
+ if(!isDraft&&data.messages.length){
+  const toggle=el('input',{type:'checkbox','aria-label':'Select all messages',onchange:e=>{mailSelected.clear();if(e.target.checked)for(const m of data.messages)mailSelected.set(mailKey(m),m);draw();refreshToolbar()}});
+  rows.append(el('div',{class:'mail-list-labels'},toggle,el('span',{},'Sender / recipient'),el('span',{},'Subject'),el('span',{},'Date')));
+ }
+ const body=el('div',{});rows.append(body);
+ function draw(){body.replaceChildren(...data.messages.map(m=>{
+  const checked=mailSelected.has(mailKey(m));
+  const check=isDraft?null:el('input',{type:'checkbox','aria-label':'Select '+m.subject,...(checked?{checked:''}:{}),onchange:e=>{if(e.target.checked)mailSelected.set(mailKey(m),m);else mailSelected.delete(mailKey(m));refreshToolbar()}});
+  const star=isDraft?null:el('button',{type:'button',class:'mail-star '+(m.starred?'starred':''),'aria-label':m.starred?'Unstar message':'Star message',onclick:safeNavigate(async()=>{await api(mailActionPath(m,'state'),'POST',{starred:!m.starred});m.starred=!m.starred;draw()})},m.starred?'★':'☆');
+  const open=()=>isDraft?mailCompose(m.id):mailOpen(m);
+  return el('div',{class:'mail-row '+(!m.seen&&!isDraft?'unread':'')},el('div',{class:'mail-row-tools'},check,star),el('button',{type:'button',class:'mail-row-content',onclick:safeNavigate(open),'aria-label':'Open '+m.subject},el('span',{class:'mail-row-person'},mailPerson(m),el('small',{},mailAddress(m.account)+(m.direction==='out'?' · Sent':''))),el('span',{class:'mail-row-subject'},el('span',{},m.subject),...(m.labels||[]).map(l=>el('small',{class:'mail-label'},l)),m.last_event?el('small',{class:'mail-state'},m.last_event):null,m.state==='sending'?el('small',{class:'mail-state'},'Send pending review'):null),el('span',{class:'mail-row-date'},mailStamp(m.created_at))));
+ }))}
+ draw();return el('div',{class:'mail-pane'},head,toolbar,data.messages.length?rows:el('div',{class:'mail-empty'},el('span',{},'✉'),el('h3',{},mailView.q?'No matching messages.':'Nothing here yet.'),el('p',{},mailView.q?'Try a different search or load older messages.':'Messages will appear here as your mailbox is updated.')),el('div',{class:'mail-pagination'},mailView.offset?mailBtn('Previous page',()=>{mailView.offset=Math.max(0,mailView.offset-100);return adminInbox()}):null,data.more?mailBtn('Next page',()=>{mailView.offset+=100;return adminInbox()}):null,data.next?mailBtn('Load older messages',()=>{mailView.after=data.next;mailView.offset=0;return adminInbox()}):null,mailView.after?mailBtn('Refresh latest',()=>{mailView.after=null;mailView.offset=0;return adminInbox()}):null,el('small',{},'Search covers synced message metadata.')));
+}
+async function adminInbox(){
+ const generation=++mailGeneration,params=new URLSearchParams({account:mailView.account,folder:mailView.folder,q:mailView.q,offset:String(mailView.offset),...(mailView.after?{after:mailView.after}:{})});
+ mailDetail=null;
+ mailShell(el('div',{class:'mail-empty'},el('h3',{},'Loading mail…')),mailData?.counts);
+ try{const data=await api('/email/workspace?'+params);if(generation!==mailGeneration)return;mailData=data;mailShell(mailRows(data),data.counts)}catch(e){if(generation!==mailGeneration)return;mailShell(el('div',{class:'mail-empty'},el('h3',{},'Inbox unavailable.'),notice(e.message,true),mailBtn('Retry',()=>adminInbox()),link('Open Resend inboxes','https://resend.com/inboxes','button secondary')),mailData?.counts)}
+}
+async function mailOpen(m){
+ const g=++mailGeneration;mailShell(el('div',{class:'mail-empty'},el('h3',{},'Opening message…')),mailData?.counts);
+ try{
+  const detail=await api(mailPath(m));if(g!==mailGeneration)return;mailDetail=detail;m.seen=true;
+  const action=(label,patch)=>mailBtn(label,()=>mailUpdate(m,patch)),label=el('input',{placeholder:'Add label','aria-label':'Add label',maxlength:40}),status=notice();
+  const attachments=(detail.attachments||[]).map(x=>el('button',{type:'button',class:'mail-attachment',onclick:safeNavigate(async()=>{const f=await api(mailActionPath(m,'attachment/'+x.id));const anchor=el('a',{href:f.url,rel:'noreferrer',target:'_blank'});document.body.append(anchor);anchor.click();anchor.remove()})},'↓ '+x.filename));
+  mailShell(el('article',{class:'mail-pane mail-reading'},el('div',{class:'mail-toolbar'},mailBtn('← Back to mail',()=>adminInbox()),action(m.starred?'Unstar':'Star',{starred:!m.starred}),action('Mark unread',{seen:false}),action('Archive',{folder:'archive'}),action('Trash',{folder:'trash'}),action('Spam',{folder:'spam'}),m.folder!=='inbox'?action('Restore',{folder:'inbox'}):null),
+   el('div',{class:'mail-reading-content'},el('p',{class:'kicker'},mailAddress(m.account)),el('h2',{},detail.subject),el('div',{class:'mail-sender'},el('span',{class:'mail-avatar'},(detail.from||'?')[0].toUpperCase()),el('div',{},el('strong',{},detail.from),el('p',{},'To: '+(detail.to||[]).join(', ')),detail.cc?.length?el('p',{},'Cc: '+detail.cc.join(', ')):null),el('span',{class:'mail-reading-date'},mailStamp(detail.created_at))),
+   el('div',{class:'mail-label-row'},...(m.labels||[]).map(l=>el('button',{type:'button',class:'mail-label',onclick:safeNavigate(async()=>{await api(mailActionPath(m,'state'),'POST',{labels:m.labels.filter(x=>x!==l)});m.labels=m.labels.filter(x=>x!==l);await mailOpen(m)})},l+' ×')),label,mailBtn('Add label',async()=>{if(label.value.trim()){m.labels=[...new Set([...(m.labels||[]),label.value.trim()])];await api(mailActionPath(m,'state'),'POST',{labels:m.labels});await mailOpen(m)}})),
+   detail.related?.length?el('section',{class:'mail-attachments'},el('h3',{},'Conversation'),...detail.related.map(x=>mailBtn(mailStamp(x.created_at)+' · '+x.subject,()=>mailOpen(x)))):null,el('pre',{class:'mail-message-body'},detail.text||'This message has no plain-text body. View its HTML in Resend.'),attachments.length?el('section',{class:'mail-attachments'},el('h3',{},'Attachments'),attachments):null,
+   el('div',{class:'mail-reply-actions'},m.direction==='in'?mailBtn('↩ Reply',()=>mailCompose(null,{mode:'reply',message:detail}), 'mail-primary'):null,m.direction==='in'&&(detail.to?.length||0)+(detail.cc?.length||0)>1?mailBtn('Reply all',()=>mailCompose(null,{mode:'all',message:detail})):null,mailBtn('Forward',()=>mailCompose(null,{mode:'forward',message:detail}))),status)),mailData?.counts)
+ }catch(e){if(g===mailGeneration)mailShell(el('div',{class:'mail-empty'},notice(e.message,true),mailBtn('Back to mail',()=>adminInbox())),mailData?.counts)}
+}
+async function mailCompose(id=null,context=null){
+ ++mailGeneration;let d={id:crypto.randomUUID(),account:studioAccounts.includes(mailView.account)?mailView.account:studioAccounts[0],to:[],cc:[],bcc:[],subject:'',text:'',attachments:[]};
+ if(id){try{d=await api('/email/workspace/draft/'+id)}catch(e){mailShell(el('div',{class:'mail-empty'},notice(e.message,true),mailBtn('Back to mail',()=>adminInbox())),mailData?.counts);return}}
+ if(context){
+  const m=context.message,forward=context.mode==='forward',recipient=(m.reply_to?.[0]||m.from||'').match(/<([^>]+)>$/)?.[1]||m.reply_to?.[0]||m.from;
+  d.account=m.account;d.to=forward?[]:[recipient];d.cc=context.mode==='all'?[...new Set([...(m.to||[]),...(m.cc||[])].filter(x=>!studioAccounts.includes(x)&&x!==recipient))]:[];
+  d.subject=forward?'Fwd: '+m.subject:/^re:/i.test(m.subject)?m.subject:'Re: '+m.subject;
+  d.text=forward?'\n\n---------- Forwarded message ----------\nFrom: '+m.from+'\nSubject: '+m.subject+'\n\n'+m.text:'\n\nOn '+mailStamp(m.created_at)+', '+m.from+' wrote:\n'+(m.text||'').split('\n').map(x=>'> '+x).join('\n');
+  if(!forward)d.reply={id:m.id,direction:m.direction};
+ }
+ let files=[],sending=false;const status=notice(),from=el('select',{'aria-label':'From',...(d.reply?{disabled:''}:{})},studioAccounts.map(a=>el('option',{value:a,...(a===d.account?{selected:''}:{})},a))),to=el('input',{value:(d.to||[]).join(', '),'aria-label':'To',placeholder:'recipient@example.com'}),cc=el('input',{value:(d.cc||[]).join(', '),'aria-label':'Cc'}),bcc=el('input',{value:(d.bcc||[]).join(', '),'aria-label':'Bcc'}),subject=el('input',{value:d.subject,'aria-label':'Subject',placeholder:'Subject'}),body=el('textarea',{class:'mail-compose-body','aria-label':'Message',rows:15,placeholder:'Write your message…'},d.text),fileList=el('div',{class:'mail-attachments'});
+ const fileInput=el('input',{type:'file',multiple:'','aria-label':'Attach files',onchange:async e=>{const selected=Array.from(e.target.files||[]);if(files.reduce((n,x)=>n+x.size,0)+selected.reduce((n,x)=>n+x.size,0)>4*1024*1024||files.length+selected.length>10){status.textContent='Attachments total must be 4 MB or less.';return}for(const file of selected){const bytes=new Uint8Array(await file.arrayBuffer());let raw='';for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));files.push({filename:file.name,size:file.size,content:btoa(raw)})}drawFiles();fileInput.value=''}});
+ function drawFiles(){fileList.replaceChildren(...files.map((f,i)=>el('span',{class:'mail-label'},f.filename,button('×',()=>{files.splice(i,1);drawFiles()},'mail-remove'))))}
+ const split=v=>v.split(/[,;]/).map(x=>x.trim()).filter(Boolean);
+ const getPayload=()=>({account:from.value||d.account,to:split(to.value),cc:split(cc.value),bcc:split(bcc.value),subject:subject.value,text:body.value,attachments:files.map(({filename,content})=>({filename,content})),...(d.reply?{reply:d.reply}:{})});
+ const save=async()=>{await api('/email/workspace/draft/'+d.id,'POST',getPayload());status.textContent='Draft saved'+(files.length?' (attachments must be reattached when reopened).':'.')};
+ const send=button('Send message',async()=>{if(sending)return;const p=getPayload();if(!p.to.length||!p.subject.trim()||!p.text.trim()&&!p.attachments.length){status.textContent='Enter a recipient, subject and message.';return}if(!confirm('Send from '+p.account+' to '+p.to.join(', ')+'?'))return;sending=true;send.disabled=true;status.textContent='Sending…';try{await api('/email/workspace/draft/'+d.id+'/send','POST',p);mailView={...mailView,account:p.account,folder:'sent',offset:0,after:null,q:''};await adminInbox()}catch(e){status.textContent=e.message;send.disabled=false;sending=false}},'mail-primary');
+ const field=(name,node)=>el('label',{class:'mail-compose-field'},el('span',{},name),node);
+ mailShell(el('section',{class:'mail-pane mail-compose'},el('div',{class:'mail-list-heading'},el('div',{},el('p',{class:'kicker'},'CORRESPONDENCE'),el('h2',{},id?'Edit draft.':'New message.')),mailBtn('Save & close',async()=>{await save();await adminInbox()})),el('div',{class:'mail-compose-fields'},field('From',from),field('To',to),field('Cc',cc),field('Bcc',bcc),field('Subject',subject),body,el('label',{class:'mail-file-label'},'Attach files (up to 4 MB)',fileInput),fileList,el('div',{class:'mail-compose-actions'},send,mailBtn('Save draft',save),mailBtn('Discard',async()=>{if(confirm('Discard this draft?')){await api('/email/workspace/draft/'+d.id,'DELETE');await adminInbox()}}),status))),mailData?.counts);
 }
 async function adminHome(){
  history.replaceState(null,'','/');

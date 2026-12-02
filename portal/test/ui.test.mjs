@@ -42,8 +42,7 @@ function fixture(role,href='https://clients.easternlightphoto.com/'){
   if(path==='/api/sign-in')return Response.json({challenge:'mock-challenge'});
   if(path==='/api/client-access/login')return Response.json({ok:true});
   if(path==='/api/galleries')return Response.json({galleries:list,storage:{bytes:2400000,photos:4,archived:1}});
-  if(path==='/api/email')return Response.json({messages:[],next:'11111111-1111-4111-8111-111111111111'});
-  if(path==='/api/email?after=11111111-1111-4111-8111-111111111111')return Response.json({messages:[],next:null});
+  if(path.startsWith('/api/email/workspace?'))return Response.json({messages:[],next:path.includes('after=')?null:'11111111-1111-4111-8111-111111111111',counts:{}});
   if(path==='/api/projects')return Response.json({projects:[{id:'one',title:'Confirmed shoot',client_name:'Client One'}]});
   if(path.startsWith('/api/galleries/')&&method==='POST'){
    if(path.endsWith('/archive'))g={...g,archived_at:now,available:false};
@@ -123,7 +122,9 @@ test('gallery link sign-in displays only access code and submits gallery ID, not
 test('Email button starts on first page even when clicked with a browser event; older and newest use explicit cursors',async()=>{
  const f=fixture('admin');await f.views.adminHome();
  await buttonNamed(f.main,'Email').events.click({type:'click',target:{}});await new Promise(r=>setImmediate(r));
- assert.equal(f.requests.at(-1).path,'/api/email');assert.match(f.main.textContent,/Business inbox/);assert.deepEqual(f.alerts,[]);
- await buttonNamed(f.main,'Older messages').events.click({type:'click'});await new Promise(r=>setImmediate(r));assert.equal(f.requests.at(-1).path,'/api/email?after=11111111-1111-4111-8111-111111111111');
- await buttonNamed(f.main,'Newest messages').events.click({type:'click'});await new Promise(r=>setImmediate(r));assert.equal(f.requests.at(-1).path,'/api/email');
+ assert.equal(f.requests.at(-1).path,'/api/email/workspace?account=all&folder=inbox&q=&offset=0');assert.match(f.main.textContent,/Studio mail/);assert.deepEqual(f.alerts,[]);
+ await buttonNamed(f.main,'Load older messages').events.click({type:'click'});await new Promise(r=>setImmediate(r));assert.equal(f.requests.at(-1).path,'/api/email/workspace?account=all&folder=inbox&q=&offset=0&after=11111111-1111-4111-8111-111111111111');
+ await buttonNamed(f.main,'Refresh latest').events.click({type:'click'});await new Promise(r=>setImmediate(r));assert.equal(f.requests.at(-1).path,'/api/email/workspace?account=all&folder=inbox&q=&offset=0');
 });
+
+test('mail account and folder switches reset cursor and retain workspace',async()=>{const f=fixture('admin');await f.views.adminHome();await buttonNamed(f.main,'Email').events.click({type:'click'});await new Promise(r=>setImmediate(r));const account=f.main.find(n=>n.tag==='button'&&n.className.includes('mail-account')&&n.textContent.includes('scheduling'));await account.events.click({type:'click'});await new Promise(r=>setImmediate(r));assert.match(f.requests.at(-1).path,/account=scheduling%40easternlightphoto.com/);const sent=f.main.find(n=>n.tag==='button'&&n.className.includes('mail-folder')&&n.textContent.endsWith('Sent'));await sent.events.click({type:'click'});await new Promise(r=>setImmediate(r));assert.match(f.requests.at(-1).path,/folder=sent/);assert.deepEqual(f.alerts,[])});
