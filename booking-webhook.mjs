@@ -390,6 +390,12 @@ async function sendTestInvites(env,doc,clientEmail){
 }
 const sendAttempt=note=>{const m=/^Sending: attempt ([12]) at (\d+)$/.exec(note);return m?{attempt:Number(m[1]),at:Number(m[2])}:null;};
 const sendBlocked=(note,now)=>{const s=sendAttempt(note);return note==='Sending: review if this remains unchanged.'||note.startsWith('REVIEW REQUIRED')||Boolean(s&&(s.at>now-120000||s.attempt>=2));};
+const APPROVAL_REVIEW='REVIEW REQUIRED: draft predates approval or approval was withdrawn. Inspect and reconcile the draft before sending.';
+// A renewed explicit approval may release only this specific hold, never an ambiguous send or identity/signature hold.
+function draftApprovalValid(p,doc,finalHash,stored,mode,realTest){
+ return Boolean(finalHash&&stored.startsWith('v3:')&&stored===finalHash&&doc.metadata?.agreement_version===AGREEMENT_VERSION&&doc.metadata?.booking_uid===swText(p,'Booking UID')&&p[APPROVED]?.checkbox===true&&p[APPROVAL_DATE]?.date?.start&&swText(p,APPROVAL_HASH)===finalHash&&doc.test_mode===(mode==='test'&&!realTest));
+}
+const draftSendBlocked=(note,now,valid)=>sendBlocked(note,now)&&!(note===APPROVAL_REVIEW&&valid);
 async function syncContract(env,row,now,mode){
  if(row.in_trash||row.archived)return;
  let p=row.properties,d=contractData(p),final=finalContractData(p),id=swText(p,'Contract document ID'),note=swText(p,'Contract automation note'),state=p['Contract status']?.select?.name;
@@ -428,12 +434,14 @@ async function syncContract(env,row,now,mode){
     // Never retry an ambiguous send automatically. Owner can inspect the stored draft.
     const previousSend=sendAttempt(note);
     if(previousSend?.attempt===2&&previousSend.at<=Date.now()-120000){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: SignWell still reports draft after two send attempts; inspect existing document before retrying.')});return;}
-    if(sendBlocked(note,Date.now()))return;
+    const approvalValid=draftApprovalValid(p,doc,finalHash,stored,mode,realTest);
+    if(note===APPROVAL_REVIEW&&!approvalValid)console.warn('Draft approval hold',JSON.stringify({approved:p[APPROVED]?.checkbox===true,approvalBound:Boolean(p[APPROVAL_DATE]?.date?.start),fingerprintMatches:Boolean(finalHash&&stored===finalHash&&swText(p,APPROVAL_HASH)===finalHash),versionMatches:doc.metadata?.agreement_version===AGREEMENT_VERSION,bookingMatches:doc.metadata?.booking_uid===swText(p,'Booking UID'),modeMatches:doc.test_mode===(mode==='test'&&!realTest)}));
+    if(draftSendBlocked(note,Date.now(),approvalValid))return;
     if(mode==='live'&&(env.SIGNWELL_AGREEMENT_APPROVED!=='yes'||!String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim()))return;
-    if(doc.metadata?.agreement_version!==AGREEMENT_VERSION||!stored.startsWith('v3:')||!final||p[APPROVED]?.checkbox!==true||swText(p,APPROVAL_HASH)!==finalHash){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: draft predates approval or approval was withdrawn. Inspect and reconcile the draft before sending.'),[APPROVED]:{checkbox:false}});return;}
+    if(!approvalValid){await patchContract(env,row,{'Contract automation note':rt(APPROVAL_REVIEW),[APPROVED]:{checkbox:false}});return;}
     if(!requiredSigners(doc,final.email,mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL)){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: missing required signature field or incorrect recipient; no agreement sent.')});return;}
     const fresh=await notion(env,'pages/'+row.id,'GET');const freshFinal=finalContractData(fresh.properties);
-    if(fresh.in_trash||fresh.archived||!freshFinal||fresh.properties[APPROVED]?.checkbox!==true||await finalFingerprint(freshFinal)!==finalHash||swText(fresh.properties,APPROVAL_HASH)!==finalHash||swText(fresh.properties,'Contract document ID')!==id||!['Confirmed','Rescheduled'].includes(fresh.properties['Booking status']?.select?.name)||!contractPaymentReady(fresh.properties)||sendBlocked(swText(fresh.properties,'Contract automation note'),Date.now()))return;
+    if(fresh.in_trash||fresh.archived||!freshFinal||fresh.properties[APPROVED]?.checkbox!==true||await finalFingerprint(freshFinal)!==finalHash||swText(fresh.properties,APPROVAL_HASH)!==finalHash||swText(fresh.properties,'Contract document ID')!==id||!['Confirmed','Rescheduled'].includes(fresh.properties['Booking status']?.select?.name)||!contractPaymentReady(fresh.properties)||!draftApprovalValid(fresh.properties,doc,finalHash,stored,mode,realTest)||draftSendBlocked(swText(fresh.properties,'Contract automation note'),Date.now(),true))return;
     const attempt=(sendAttempt(swText(fresh.properties,'Contract automation note'))?.attempt||0)+1;
     await patchContract(env,row,{'Contract automation note':rt('Sending: attempt '+attempt+' at '+Date.now())});
     await signwell(env,'documents/'+id+'/send','POST',{test_mode:mode==='test'&&!realTest,reminders:mode==='live',allow_reassign:false});
