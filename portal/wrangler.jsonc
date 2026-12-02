@@ -5,6 +5,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
+    {"pattern":"clients.easternlightphoto.com","custom_domain":true},
+    {"pattern":"admin.easternlightphoto.com","custom_domain":true},
     {"pattern":"clients.longislandphotoco.com","custom_domain":true},
     {"pattern":"admin.longislandphotoco.com","custom_domain":true}
   ],
@@ -18,3 +20,4 @@
   "triggers":{"crons":["*/15 * * * *","5,20,35,50 * * * *"]},
   "observability":{"enabled":true,"head_sampling_rate":1}
 }
+

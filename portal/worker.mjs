@@ -1,10 +1,12 @@
+import {inboxRoute,InboxError} from './inbox.mjs';
 import {appendAudit,auditedDownload,auditRows,auditSummary,signAudit} from './delivery-audit.mjs';
 import {isComplimentary,signedComplimentary} from './complimentary.mjs';
 import {shell,css,script} from './ui.mjs';
 import {makeZip,zipEntries} from './zip.mjs';
 import {preparationGuide,questionnaireText,richText} from './preparation.mjs';
 import {SERVICES,normalizeCode,validCode,amountCents,nyDay,newCode,terms,discountedPrice} from './discounts.mjs';
-const CLIENT='clients.longislandphotoco.com', ADMIN='admin.longislandphotoco.com';
+const CLIENT='clients.easternlightphoto.com', ADMIN='admin.easternlightphoto.com';
+const LEGACY_CLIENT='clients.longislandphotoco.com', LEGACY_ADMIN='admin.longislandphotoco.com';
 const PROJECTS='426985ec-6c41-81a6-906a-000b5934bc6c', FROM='inquiry@easternlightphoto.com';
 const HOUR=3600000, DAY=24*HOUR, MAX_PHOTOS=500, MAX_BYTES=2_000_000_000;
 const enc=new TextEncoder(),uuid=()=>crypto.randomUUID(),validId=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
@@ -680,6 +682,7 @@ async function permanentlyDelete(env,g,data){
  return json({ok:true});
 }
 async function adminRoute(req,env,s,path){
+ if(path==='/api/email'||path.startsWith('/api/email/'))return json(await inboxRoute(req,env,path));
  if(path==='/api/discounts'||path.startsWith('/api/discounts/'))return adminDiscount(req,env,s,path);
  if(path==='/api/delivery-audit'&&req.method==='GET'){
   const rows=await all(env,"SELECT gallery_id,project_id,client_email,MAX(occurred_at) AS last_event,COUNT(*) AS events FROM delivery_audit GROUP BY gallery_id,project_id,client_email ORDER BY last_event DESC");return json({galleries:rows});
@@ -789,7 +792,7 @@ async function adminRoute(req,env,s,path){
 }
 export default {async fetch(req,env,ctx){
  try{
-  const url=new URL(req.url),role=url.hostname===ADMIN?'admin':url.hostname===CLIENT?'client':null,path=url.pathname;
+  const url=new URL(req.url),role=[ADMIN,LEGACY_ADMIN].includes(url.hostname)?'admin':[CLIENT,LEGACY_CLIENT].includes(url.hostname)?'client':null,path=url.pathname;
   if(!role)return response('Not found',404);
   if(path==='/robots.txt')return response('User-agent: *\nDisallow: /\n',200,{'Content-Type':'text/plain'});
   if(path==='/')return response(shell(role),200,{'Content-Type':'text/html; charset=utf-8'});
@@ -812,6 +815,7 @@ export default {async fetch(req,env,ctx){
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);
   if(path==='/api/sign-out'&&req.method==='POST'){await run(env,'DELETE FROM sessions WHERE digest=?',s.digest);return json({ok:true},200,{'Set-Cookie':cookie('',0)})}
   return await (role==='admin'?adminRoute:clientRoute)(req,env,s,path,ctx);
- }catch(e){if(e instanceof Failure)return json({error:e.message},e.status);console.error('Portal request failed');return json({error:'Something went wrong. Please try again or contact us.'},502)}
+ }catch(e){if(e instanceof Failure||e instanceof InboxError)return json({error:e.message},e.status);console.error('Portal request failed');return json({error:'Something went wrong. Please try again or contact us.'},502)}
 },async scheduled(controller,env,ctx){ctx.waitUntil((controller.cron==='5,20,35,50 * * * *'?prepAndProofJob(env):job(env)).catch(()=>console.error('Portal scheduled job failed')))}};
+
 

@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import worker,{available,projectInfo,verifiedInvoice,verifiedCharge} from '../worker.mjs';
 import {makeZip} from '../zip.mjs';
 import {script} from '../ui.mjs';
-const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longislandphotoco.com';
+const CLIENT='https://clients.easternlightphoto.com',ADMIN='https://admin.easternlightphoto.com';
 const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
@@ -357,7 +357,7 @@ test('scheduled invitations wait for fully signed contracts, then send once and 
  };
  try{const tick=async()=>{let task;await worker.scheduled({cron:'5,20,35,50 * * * *'},f.env,{waitUntil(p){task=p}});await task};
  await tick();assert.equal(sent.length,0);row.properties['Contract status'].select.name='Sent';await tick();assert.equal(sent.length,0);row.properties['Contract status'].select.name='Signed';await tick();assert.equal(sent.length,0);f.env.PORTAL_PREPARATION_STANDALONE='yes';await tick();await tick();
- assert.equal(sent.length,1);assert.equal(sent[0].payload.to[0],ADDR);assert.match(sent[0].payload.html,/LONG ISLAND PHOTO CO\./);assert.match(sent[0].payload.text,/\?prepare=/);assert.equal(sent[0].key,'portal-prep-'+row.id);assert.equal(patches.length,2);assert.deepEqual(Object.keys(patches[0]),['Preparation sent']);
+ assert.equal(sent.length,1);assert.equal(sent[0].payload.to[0],ADDR);assert.match(sent[0].payload.html,/EASTERN LIGHT PHOTOGRAPHY/);assert.match(sent[0].payload.text,/\?prepare=/);assert.equal(sent[0].key,'portal-prep-'+row.id);assert.equal(patches.length,2);assert.deepEqual(Object.keys(patches[0]),['Preparation sent']);
  }finally{globalThis.fetch=previous;f.db.close()}
 });
 test('private proofing is distinct from final delivery; selection authorization, limit and round locking enforced',async()=>{
@@ -583,3 +583,4 @@ test('delivery evidence distinguishes previews, authenticated downloads, ZIPs, r
   assert.equal([...f.bucket.keys()].filter(k=>k.startsWith('audit/v1/')).length,5);
  }finally{f.db.close()}
 });
+

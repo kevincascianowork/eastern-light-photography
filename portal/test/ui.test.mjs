@@ -31,7 +31,7 @@ const archived={...active,id:'archived',title:'Family shoot',archived_at:now,ava
 const photos=[{id:'p1',filename:'portrait.jpg',favorite:0},{id:'p2',filename:'landscape.jpg',favorite:1}];
 const buttonNamed=(root,label)=>root.find(n=>n.tag==='button'&&n.textContent===label);
 const linkNamed=(root,label)=>root.find(n=>n.tag==='a'&&n.textContent===label);
-function fixture(role,href='https://clients.longislandphotoco.com/'){
+function fixture(role,href='https://clients.easternlightphoto.com/'){
  const main=new Element('main'),logout=new Element('button'),body=new Element('body');body.dataset={role};body.append(main,logout);
  const doc={body,getElementById:id=>id==='main'?main:logout,createElement:tag=>new Element(tag),createTextNode:t=>new Element('#text',t)};
  const requests=[],alerts=[],confirms=[],history={replaceState(){}};
@@ -50,7 +50,7 @@ function fixture(role,href='https://clients.longislandphotoco.com/'){
   }
   if(path==='/api/galleries/active'||path==='/api/galleries/draft'||path==='/api/galleries/archived'){
    const selected=path.endsWith('/draft')?draft:path.endsWith('/archived')?archived:g;
-   return Response.json({gallery:selected,photos:selected.state==='draft'?[]:photos,details:role==='client'?{total:315,received:315,date:new Date(now).toISOString(),contract:'Signed',invoice:'https://invoice.stripe.com/sample',agreement:'https://signwell.com/sample'}:null,link:'https://clients.longislandphotoco.com/?gallery='+selected.id});
+   return Response.json({gallery:selected,photos:selected.state==='draft'?[]:photos,details:role==='client'?{total:315,received:315,date:new Date(now).toISOString(),contract:'Signed',invoice:'https://invoice.stripe.com/sample',agreement:'https://signwell.com/sample'}:null,link:'https://clients.easternlightphoto.com/?gallery='+selected.id});
   }
   return Response.json({error:'Unexpected request'}, {status:500});
  };
@@ -109,10 +109,11 @@ test('client gallery prioritizes photographs, downloads and favorites without ch
 });
 
 test('gallery link sign-in displays only access code and submits gallery ID, not email',async()=>{
- const f=fixture('client','https://clients.longislandphotoco.com/?gallery=active');
+ const f=fixture('client','https://clients.easternlightphoto.com/?gallery=active');
  f.views.login();
  assert.ok(!f.main.find(n=>n.attrs.id==='email'));
  const code=f.main.find(n=>n.attrs.id==='access-code');assert.ok(code);code.value='ABCD-EF01-2345-6789';
  await f.main.find(n=>n.tag==='form').events.submit({preventDefault(){}});
  assert.deepEqual(f.requests[0],{path:'/api/client-access/login',method:'POST',data:{gallery:'active',code:'ABCD-EF01-2345-6789'}});
 });
+

@@ -1,8 +1,9 @@
 export function shell(role){
  const admin=role==='admin';
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'+(admin?'Studio management':'Client portal')+' | Eastern Light Photography</title><link rel="stylesheet" href="/portal.css"><script src="/portal.js" defer></script></head><body data-role="'+role+'"><a class="skip" href="#main">Skip to content</a><header class="site-header"><div class="frame header-inner"><a class="wordmark" href="https://longislandphotoco.com/" aria-label="Eastern Light Photography home">LONG ISLAND<span>PHOTO CO.</span></a><div class="header-nav"><span class="header-label">'+(admin?'Studio management':'Client portal')+'</span><button class="quiet hidden" id="logout">Sign out</button></div></div></header><main id="main" aria-busy="true"><div class="frame loading"><p class="kicker">PRIVATE ACCESS</p><h1>Loading your portal.</h1></div></main><footer><div class="frame footer-inner"><div><a class="wordmark" href="https://longislandphotoco.com/">LONG ISLAND<span>PHOTO CO.</span></a><p>Smithtown, NY · Serving Long Island</p></div><div class="footer-contact"><a href="mailto:inquiry@easternlightphoto.com">inquiry@easternlightphoto.com</a><br><a href="tel:+16316721217">(631) 672-1217</a><p>© 2026 Eastern Light Photography</p></div></div></footer><noscript>JavaScript is required to use the private portal.</noscript></body></html>'
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'+(admin?'Studio management':'Client portal')+' | Eastern Light Photography</title><link rel="stylesheet" href="/portal.css"><script src="/portal.js" defer></script></head><body data-role="'+role+'"><a class="skip" href="#main">Skip to content</a><header class="site-header"><div class="frame header-inner"><a class="wordmark" href="https://easternlightphoto.com/" aria-label="Eastern Light Photography home">EASTERN LIGHT<span>PHOTOGRAPHY</span></a><div class="header-nav"><span class="header-label">'+(admin?'Studio management':'Client portal')+'</span><button class="quiet hidden" id="logout">Sign out</button></div></div></header><main id="main" aria-busy="true"><div class="frame loading"><p class="kicker">PRIVATE ACCESS</p><h1>Loading your portal.</h1></div></main><footer><div class="frame footer-inner"><div><a class="wordmark" href="https://easternlightphoto.com/">EASTERN LIGHT<span>PHOTOGRAPHY</span></a><p>Smithtown, NY · Serving Long Island</p></div><div class="footer-contact"><a href="mailto:inquiry@easternlightphoto.com">inquiry@easternlightphoto.com</a><br><a href="tel:+16316721217">(631) 672-1217</a><p>© 2026 Eastern Light Photography</p></div></div></footer><noscript>JavaScript is required to use the private portal.</noscript></body></html>'
 }
 export const css=`
+.email-body{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}
 /* LIPC editorial portal v2 — same palette and typography as the public site. */
 :root{
  --ink:#20231f;--paper:#f5f3ed;--white:#fff;--muted:#666b5f;--line:#d5d3c9;
@@ -438,6 +439,22 @@ const bytes=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/
 const adminStatus=g=>g.deleting_at?'Deletion pending':g.archived_at?'Archived':g.test_retired?'Retired test':g.state==='revoked'?'Revoked':g.state==='draft'?'Draft':g.expires_at&&g.expires_at<=Date.now()?'Expired':g.access_override==='hold'?'Access on hold':g.state==='ready'?'Awaiting payment':g.available?(g.notified_at?'Delivered':'Released'):'Access on hold';
 const filters=[['active','Active galleries'],['all','All galleries'],['Draft','Draft'],['Awaiting payment','Awaiting payment'],['Delivered','Delivered'],['Released','Released'],['Expired','Expired'],['Archived','Archived'],['Retired test','Retired test'],['Revoked','Revoked'],['Access on hold','Access on hold'],['Deletion pending','Deletion pending']];
 let adminFilter='active',adminQuery='';
+async function adminInbox(after=null){
+ const q=after?'?after='+encodeURIComponent(after):'';
+ const {messages,next}=await api('/email'+q);
+ const search=el('input',{type:'search',placeholder:'Search this page by sender or subject','aria-label':'Search email'}),rows=el('div',{});
+ function render(){const term=search.value.toLowerCase();rows.replaceChildren(...messages.filter(m=>(m.from+' '+m.subject).toLowerCase().includes(term)).map(m=>el('section',{class:'control-section'},el('h3',{},m.subject),el('p',{class:'muted'},m.from+' · '+day(m.created_at)),button('Read message',safeNavigate(()=>adminEmail(m.id)),'secondary'))));}
+ search.addEventListener('input',render);render();
+ clear(hero('STUDIO / EMAIL','Business inbox.','Messages addressed to inquiry@easternlightphoto.com.',[button('Gallery management',safeNavigate(adminHome),'secondary'),button('Refresh',safeNavigate(()=>adminInbox()),'secondary')]),frame(search,messages.length?rows:empty('No messages on this page.','New business email will appear when received by Resend.'),next?button('Older messages',safeNavigate(()=>adminInbox(next)),'secondary'):null,after?button('Newest messages',safeNavigate(()=>adminInbox()),'secondary'):null));
+}
+async function adminEmail(id){
+ const m=await api('/email/'+id),status=notice(),draft=el('textarea',{rows:8,placeholder:'Write your reply…',maxlength:8000,'aria-label':'Reply text'}),send=button('Send reply',async()=>{
+  if(!draft.value.trim()){status.textContent='Enter a reply.';return}
+  if(!confirm('Send this reply from inquiry@easternlightphoto.com to '+m.from+'?'))return;
+  send.disabled=true;try{const r=await api('/email/'+id+'/reply','POST',{text:draft.value});status.textContent='Accepted by Resend. Reference: '+r.id;draft.value=''}catch(e){status.textContent=e.message}finally{send.disabled=false}
+ });
+ clear(hero('STUDIO / EMAIL',m.subject,m.from,[button('Inbox',safeNavigate(()=>adminInbox()),'secondary')]),frame(el('section',{class:'control-section'},el('p',{class:'muted'},day(m.created_at)),el('pre',{class:'email-body'},m.text||'No plain-text body. HTML-only messages can be viewed in the Resend dashboard.'),m.attachments.length?el('p',{class:'muted'},'Attachments: '+m.attachments.map(a=>a.name).join(', ')+' — view in Resend.'):null),el('section',{class:'control-section'},el('h2',{},'Reply'),draft,send,status)));
+}
 async function adminHome(){
  history.replaceState(null,'','/');
  const {galleries,storage,test_enabled,delivery_status}=await api('/galleries');
@@ -474,7 +491,7 @@ async function adminHome(){
  filter.addEventListener('change',render);search.addEventListener('input',render);render();
  const totals=storage||{bytes:galleries.reduce((n,g)=>n+(g.storage_bytes||0),0),photos:galleries.reduce((n,g)=>n+(g.photo_count||0),0),archived:galleries.filter(g=>g.archived_at).length};
  const newButton=button('New gallery',()=>{newGallery.open=true;newGallery.scrollIntoView({block:'start'});load.focus()},'inverse');
- clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('Delivery evidence',safeNavigate(adminAuditIndex),'secondary'),button('Discount codes',safeNavigate(adminDiscounts),'secondary'),button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
+ clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('Email',safeNavigate(adminInbox),'secondary'),button('Delivery evidence',safeNavigate(adminAuditIndex),'secondary'),button('Discount codes',safeNavigate(adminDiscounts),'secondary'),button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
   frame(stats(stat('Galleries',galleries.length),stat('Stored photos',totals.photos),stat('Gallery storage',bytes(totals.bytes)),stat('Archived',totals.archived)),
    el('p',{class:'storage-note'},'Tracked portal storage includes originals, web-size copies, archives and tests; not the account-wide R2 bill.'),
    delivery_status&&delivery_status!=='configured'?notice(delivery_status==='paused'?'Live delivery is paused. Check the production delivery setting.':'Live delivery requires a Notion token and restricted live Stripe read key. No unpaid gallery will be released.',true):null,
@@ -595,4 +612,5 @@ async function adminGallery(id,manageOpen=false){
 
 (async()=>{try{const s=await api('/session');if(role==='admin')pinAvailable=!!s.pin_available;if(s.signed_in)await home();else login()}catch(e){authPage(el('section',{class:'login'},el('h2',{},'Portal setup.'),notice(e.message,true),button('Try again',()=>location.reload(),'secondary')))}})();
 `;
+
 
