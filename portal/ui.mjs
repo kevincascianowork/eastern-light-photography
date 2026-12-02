@@ -443,17 +443,17 @@ async function adminInbox(after=null){
  const q=after?'?after='+encodeURIComponent(after):'';
  const {messages,next}=await api('/email'+q);
  const search=el('input',{type:'search',placeholder:'Search this page by sender or subject','aria-label':'Search email'}),rows=el('div',{});
- function render(){const term=search.value.toLowerCase();rows.replaceChildren(...messages.filter(m=>(m.from+' '+m.subject).toLowerCase().includes(term)).map(m=>el('section',{class:'control-section'},el('h3',{},m.subject),el('p',{class:'muted'},m.from+' · '+day(m.created_at)),button('Read message',safeNavigate(()=>adminEmail(m.id)),'secondary'))));}
+ function render(){const term=search.value.toLowerCase();rows.replaceChildren(...messages.filter(m=>(m.from+' '+m.subject+' '+m.address).toLowerCase().includes(term)).map(m=>el('section',{class:'control-section'},el('h3',{},m.subject),el('p',{class:'muted'},m.from+' → '+m.address+' · '+day(m.created_at)),button('Read message',safeNavigate(()=>adminEmail(m.id)),'secondary'))));}
  search.addEventListener('input',render);render();
- clear(hero('STUDIO / EMAIL','Business inbox.','Messages addressed to inquiry@easternlightphoto.com.',[button('Gallery management',safeNavigate(adminHome),'secondary'),button('Refresh',safeNavigate(()=>adminInbox()),'secondary')]),frame(search,messages.length?rows:empty('No messages on this page.','New business email will appear when received by Resend.'),next?button('Older messages',safeNavigate(()=>adminInbox(next)),'secondary'):null,after?button('Newest messages',safeNavigate(()=>adminInbox()),'secondary'):null));
+ clear(hero('STUDIO / EMAIL','Business inbox.','Messages addressed to inquiry, help, kevin and scheduling @easternlightphoto.com.',[button('Gallery management',safeNavigate(adminHome),'secondary'),button('Refresh',safeNavigate(()=>adminInbox()),'secondary')]),frame(search,messages.length?rows:empty('No messages on this page.','New business email will appear when received by Resend.'),next?button('Older messages',safeNavigate(()=>adminInbox(next)),'secondary'):null,after?button('Newest messages',safeNavigate(()=>adminInbox()),'secondary'):null));
 }
 async function adminEmail(id){
  const m=await api('/email/'+id),status=notice(),draft=el('textarea',{rows:8,placeholder:'Write your reply…',maxlength:8000,'aria-label':'Reply text'}),send=button('Send reply',async()=>{
   if(!draft.value.trim()){status.textContent='Enter a reply.';return}
-  if(!confirm('Send this reply from inquiry@easternlightphoto.com to '+m.from+'?'))return;
+  if(!confirm('Send this reply from '+m.address+' to '+m.from+'?'))return;
   send.disabled=true;try{const r=await api('/email/'+id+'/reply','POST',{text:draft.value});status.textContent='Accepted by Resend. Reference: '+r.id;draft.value=''}catch(e){status.textContent=e.message}finally{send.disabled=false}
  });
- clear(hero('STUDIO / EMAIL',m.subject,m.from,[button('Inbox',safeNavigate(()=>adminInbox()),'secondary')]),frame(el('section',{class:'control-section'},el('p',{class:'muted'},day(m.created_at)),el('pre',{class:'email-body'},m.text||'No plain-text body. HTML-only messages can be viewed in the Resend dashboard.'),m.attachments.length?el('p',{class:'muted'},'Attachments: '+m.attachments.map(a=>a.name).join(', ')+' — view in Resend.'):null),el('section',{class:'control-section'},el('h2',{},'Reply'),draft,send,status)));
+ clear(hero('STUDIO / EMAIL',m.subject,m.from+' → '+m.address,[button('Inbox',safeNavigate(()=>adminInbox()),'secondary')]),frame(el('section',{class:'control-section'},el('p',{class:'muted'},day(m.created_at)),el('pre',{class:'email-body'},m.text||'No plain-text body. HTML-only messages can be viewed in the Resend dashboard.'),m.attachments.length?el('p',{class:'muted'},'Attachments: '+m.attachments.map(a=>a.name).join(', ')+' — view in Resend.'):null),el('section',{class:'control-section'},el('h2',{},'Reply'),draft,send,status)));
 }
 async function adminHome(){
  history.replaceState(null,'','/');

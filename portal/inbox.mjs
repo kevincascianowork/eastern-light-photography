@@ -1,11 +1,12 @@
 // Admin-only provider-backed inbox. No HTML execution or automatic sends.
-const ADDRESS='inquiry@easternlightphoto.com';
+const ADDRESSES=new Set(['inquiry','help','kevin','scheduling'].map(a=>a+'@easternlightphoto.com'));
 const normalize=v=>String(v||'').trim().toLowerCase();
 const mailbox=v=>normalize(String(v||'').match(/<([^<>]+)>$/)?.[1]||v);
 const valid=v=>/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v)&&v.length<=254;
 const uid=v=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
-const allowed=m=>Array.isArray(m.to)&&m.to.some(v=>mailbox(v)===ADDRESS);
-const summary=m=>({id:m.id,from:m.from,subject:m.subject||'(No subject)',created_at:m.created_at});
+const address=m=>Array.isArray(m.to)?m.to.map(mailbox).find(v=>ADDRESSES.has(v)):undefined;
+const allowed=m=>!!address(m);
+const summary=m=>({id:m.id,from:m.from,subject:m.subject||'(No subject)',created_at:m.created_at,address:address(m)});
 const safeHeader=v=>typeof v==='string'&&v.length<=998&&!/[\r\n]/.test(v)?v:null;
 export class InboxError extends Error{constructor(status,message){super(message);this.status=status}}
 const stop=(status,msg)=>{throw new InboxError(status,msg)};
@@ -32,12 +33,12 @@ export async function inboxRoute(req,env,path){
   const raw=await req.text();if(raw.length>12000)stop(413,'Reply too large.');
   let data;try{data=JSON.parse(raw)}catch{stop(400,'Invalid reply.')}
   const body=typeof data.text==='string'?data.text.trim():'',recipient=mailbox(m.from);
-  if(!body||body.length>8000||!valid(recipient)||recipient===ADDRESS)stop(400,'Enter a reply to a valid external sender.');
+  if(!body||body.length>8000||!valid(recipient)||ADDRESSES.has(recipient))stop(400,'Enter a reply to a valid external sender.');
   const subject=safeHeader(m.subject||'(No subject)');if(!subject)stop(400,'Invalid message subject.');
   const messageId=safeHeader(m.message_id);
   const text=body+'\n\nKevin Catizone-Casciano\nEastern Light Photography\n(631) 672-1217\nhttps://easternlightphoto.com';
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(match[1]+'\n'+body))),v=>v.toString(16).padStart(2,'0')).join('');
-  const sent=await provider(env,'/emails',{method:'POST',headers:{'Idempotency-Key':'studio-reply-'+digest},body:JSON.stringify({from:'Eastern Light Photography <'+ADDRESS+'>',to:[recipient],reply_to:ADDRESS,subject:/^re:/i.test(subject)?subject:'Re: '+subject,text,...(messageId?{headers:{'In-Reply-To':messageId,References:messageId}}:{})})});
+  const sent=await provider(env,'/emails',{method:'POST',headers:{'Idempotency-Key':'studio-reply-'+digest},body:JSON.stringify({from:'Eastern Light Photography <'+address(m)+'>',to:[recipient],reply_to:address(m),subject:/^re:/i.test(subject)?subject:'Re: '+subject,text,...(messageId?{headers:{'In-Reply-To':messageId,References:messageId}}:{})})});
   if(!sent.id)stop(502,'Email provider did not return a send reference.');
   return {id:sent.id,status:'accepted'};
  }

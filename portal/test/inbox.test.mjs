@@ -14,3 +14,13 @@ test('inbox filters unrelated recipients and replies only to original sender wit
  assert.equal(result.status,'accepted');assert.equal(JSON.parse(sent.body).to[0],'client@example.com');assert.equal(JSON.parse(sent.body).headers['In-Reply-To'],m.message_id);assert.match(sent.headers['Idempotency-Key'],/^studio-reply-/);
  }finally{globalThis.fetch=prior}
 });
+
+test('four business addresses receive and reply from matching mailbox',async()=>{
+ const prior=globalThis.fetch;let sent;
+ try{for(const local of ['inquiry','help','kevin','scheduling']){
+ const address=local+'@easternlightphoto.com',m={id,to:[address],from:'client@example.com',subject:'Test',text:'Hi'};
+ globalThis.fetch=async(url,opts)=>{if(url.includes('?'))return Response.json({data:[m]});if(url.endsWith('/'+id))return Response.json(m);sent=JSON.parse(opts.body);return Response.json({id:other})};
+ const list=await inboxRoute(req('/api/email'),env,'/api/email');assert.equal(list.messages[0].address,address);
+ await inboxRoute(req('/api/email/'+id+'/reply',{text:'Thanks'}),env,'/api/email/'+id+'/reply');assert.equal(sent.reply_to,address);assert.ok(sent.from.includes(address));
+ }}finally{globalThis.fetch=prior}
+});
