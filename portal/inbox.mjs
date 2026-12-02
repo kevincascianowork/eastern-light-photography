@@ -1,6 +1,6 @@
 import {signedText,signedHtml} from './mail-signature.mjs';
 // Admin-only provider-backed inbox. No HTML execution or automatic sends.
-const ADDRESSES=new Set(['inquiry','help','kevin','scheduling'].map(a=>a+'@easternlightphoto.com'));
+const ADDRESSES=new Set(['inquiry','help','kevin'].map(a=>a+'@easternlightphoto.com'));
 const normalize=v=>String(v||'').trim().toLowerCase();
 const mailbox=v=>normalize(String(v||'').match(/<([^<>]+)>$/)?.[1]||v);
 const valid=v=>/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v)&&v.length<=254;
@@ -71,7 +71,7 @@ async function workspaceList(req,env){
  const u=new URL(req.url),a=u.searchParams.get('account')||'all',folder=u.searchParams.get('folder')||'inbox',query=str(u.searchParams.get('q'),200).trim().toLowerCase(),after=u.searchParams.get('after'),offset=Number(u.searchParams.get('offset')||0);
  if(a!=='all')account(a);if(!validFolder(folder)||!Number.isSafeInteger(offset)||offset<0||offset>10000||after&&!uid(after))stop(400,'Invalid mailbox request.');
  if(folder==='drafts'){
-  const rows=await dbAll(env,"SELECT id,account,payload,updated_at,state,provider_id FROM studio_mail_drafts WHERE state!='sent' AND (?='all' OR account=?) ORDER BY updated_at DESC LIMIT 100",a,a);
+  const rows=await dbAll(env,"SELECT id,account,payload,updated_at,state,provider_id FROM studio_mail_drafts WHERE state!='sent' AND account IN ('inquiry@easternlightphoto.com','help@easternlightphoto.com','kevin@easternlightphoto.com') AND (?='all' OR account=?) ORDER BY updated_at DESC LIMIT 100",a,a);
   return {accounts:addresses,messages:rows.map(r=>({id:r.id,account:r.account,direction:'draft',subject:JSON.parse(r.payload).subject||'(Draft)',to:JSON.parse(r.payload).to,created_at:new Date(r.updated_at).toISOString(),seen:true,state:r.state})).filter(m=>!query||JSON.stringify(m).toLowerCase().includes(query)),next:null};
  }
  const dir=folder==='sent'?'out':'in';let next=null;
@@ -88,8 +88,8 @@ async function workspaceList(req,env){
   next=r.has_more&&items.length?items.at(-1).id:null;
  }
  const condition={inbox:"direction='in' AND folder='inbox'",sent:"direction='out' AND folder NOT IN ('trash','spam')",all:"folder NOT IN ('trash','spam')",archive:"folder='archive'",trash:"folder='trash'",spam:"folder='spam'",starred:"starred=1 AND folder NOT IN ('trash','spam')",unread:"direction='in' AND seen=0 AND folder='inbox'"}[folder];
- const rows=await dbAll(env,"SELECT * FROM studio_mail WHERE "+condition+" AND (?='all' OR account=?) AND (?='' OR instr(lower(summary),?)>0 OR instr(lower(labels),?)>0) ORDER BY created_at DESC,id DESC LIMIT 101 OFFSET ?",a,a,query,query,query,offset);
- const counts=await dbAll(env,"SELECT account,count(*) AS unread FROM studio_mail WHERE direction='in' AND seen=0 AND folder='inbox' GROUP BY account");
+ const rows=await dbAll(env,"SELECT * FROM studio_mail WHERE "+condition+" AND account IN ('inquiry@easternlightphoto.com','help@easternlightphoto.com','kevin@easternlightphoto.com') AND (?='all' OR account=?) AND (?='' OR instr(lower(summary),?)>0 OR instr(lower(labels),?)>0) ORDER BY created_at DESC,id DESC LIMIT 101 OFFSET ?",a,a,query,query,query,offset);
+ const counts=await dbAll(env,"SELECT account,count(*) AS unread FROM studio_mail WHERE direction='in' AND seen=0 AND folder='inbox' AND account IN ('inquiry@easternlightphoto.com','help@easternlightphoto.com','kevin@easternlightphoto.com') GROUP BY account");
  return {accounts:addresses,messages:rows.slice(0,100).map(rowView),next,more:rows.length>100,counts:Object.fromEntries(counts.map(r=>[r.account,r.unread]))};
 }
 async function message(env,dir,id,a){

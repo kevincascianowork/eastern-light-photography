@@ -1,5 +1,5 @@
 // Shared account identity for studio mail and automated notifications.
-const identities={"kevin":["Kevin Catizone-Casciano","Owner & Photographer"],"inquiry":["Eastern Light Photography","Client Inquiries"],"help":["Eastern Light Photography","Client Support"],"scheduling":["Eastern Light Photography","Scheduling"]};
+const identities={"kevin":["Kevin Catizone-Casciano","Owner & Photographer"],"inquiry":["Eastern Light Photography","Client Inquiries"],"help":["Eastern Light Photography","Client Support"]};
 export const signatureText=address=>{
  const key=String(address).split('@')[0], identity=identities[key];
  if(!identity)throw new Error('Unknown studio sender');

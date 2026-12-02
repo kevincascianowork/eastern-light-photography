@@ -481,7 +481,7 @@ const adminStatus=g=>g.deleting_at?'Deletion pending':g.archived_at?'Archived':g
 const filters=[['active','Active galleries'],['all','All galleries'],['Draft','Draft'],['Awaiting payment','Awaiting payment'],['Delivered','Delivered'],['Released','Released'],['Expired','Expired'],['Archived','Archived'],['Retired test','Retired test'],['Revoked','Revoked'],['Access on hold','Access on hold'],['Deletion pending','Deletion pending']];
 let adminFilter='active',adminQuery='';
 const studioSignatures=${JSON.stringify(signatureMap)};
-const studioAccounts=['kevin','inquiry','help','scheduling'].map(x=>x+'@easternlightphoto.com');
+const studioAccounts=['kevin','inquiry','help'].map(x=>x+'@easternlightphoto.com');
 const studioFolders=[['inbox','Inbox','▣'],['unread','Unread','●'],['starred','Starred','☆'],['sent','Sent','↗'],['drafts','Drafts','▤'],['all','All mail','≡'],['archive','Archive','↓'],['spam','Spam','!'],['trash','Trash','×']];
 let mailView={account:'all',folder:'inbox',q:'',offset:0,after:null},mailGeneration=0,mailData=null,mailSelected=new Map(),mailDetail=null;
 const mailAddress=a=>a==='all'?'All accounts':a.split('@')[0];

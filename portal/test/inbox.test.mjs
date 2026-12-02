@@ -15,9 +15,9 @@ test('inbox filters unrelated recipients and replies only to original sender wit
  }finally{globalThis.fetch=prior}
 });
 
-test('four business addresses receive and reply from matching mailbox',async()=>{
+test('three business addresses receive and reply from matching mailbox',async()=>{
  const prior=globalThis.fetch;let sent;
- try{for(const local of ['inquiry','help','kevin','scheduling']){
+ try{for(const local of ['inquiry','help','kevin']){
  const address=local+'@easternlightphoto.com',m={id,to:[address],from:'client@example.com',subject:'Test',text:'Hi'};
  globalThis.fetch=async(url,opts)=>{if(url.includes('?'))return Response.json({data:[m]});if(url.endsWith('/'+id))return Response.json(m);sent=JSON.parse(opts.body);return Response.json({id:other})};
  const list=await inboxRoute(req('/api/email'),env,'/api/email');assert.equal(list.messages[0].address,address);
@@ -37,7 +37,7 @@ function mailFixture(){
  const DB={prepare:q=>({bind:(...p)=>bind(q,p)}),batch:async ss=>Promise.all(ss.map(s=>s.run()))};
  return {db,env:{DB,RESEND_INBOX_API_KEY:'mock'}};
 }
-const work='/api/email/workspace',a='kevin@easternlightphoto.com',b='scheduling@easternlightphoto.com',draftId='33333333-3333-4333-8333-333333333333';
+const work='/api/email/workspace',a='kevin@easternlightphoto.com',b='help@easternlightphoto.com',draftId='33333333-3333-4333-8333-333333333333';
 test('workspace account isolation, mailbox state, unread, labels, search and sent metadata',async()=>{
  const {db,env}=mailFixture(),prior=globalThis.fetch;let calls=[];
  const mail={id,from:'Guest <guest@example.com>',to:[a],subject:'Headshots',text:'Hello',created_at:'2026-11-29T12:00:00Z'};
@@ -63,6 +63,7 @@ test('compose saves draft, validates account, sends once with stable idempotency
  const payload={account:a,to:['guest@example.com'],cc:['cc@example.com'],bcc:[],subject:'Session',text:'Hello',attachments:[]};
  try{
   await assert.rejects(go(p,{...payload,account:'private@example.com'}),{status:400});
+  await assert.rejects(go(p,{...payload,account:'scheduling@easternlightphoto.com'}),{status:400});
   await go(p,{...payload,subject:'',text:''});assert.equal((await go(p)).subject,'');
   await go(p,payload);assert.equal((await go(work+'?folder=drafts')).messages.length,1);
   assert.equal((await go(p+'/send',payload)).id,other);assert.equal((await go(p+'/send',payload)).id,other);
