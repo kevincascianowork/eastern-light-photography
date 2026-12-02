@@ -32,7 +32,10 @@ export async function notifyInquiry(env,row,confirmation,disposition,now=Date.no
  const errors=[];
  // The owner notification is independent of recipient throttling.
  if(!plain(p[ALERT]))try{
-  const receipt=await deliver(env,id,'studio',{to:[FROM],reply_to:email,subject:'New website inquiry | Eastern Light Photography',text:['New website inquiry','Name: '+name,'Email: '+email,'Phone: '+(p.Phone?.phone_number||'Not provided'),'Service: '+service,'Message:',message,'','Open in Notion: https://www.notion.so/'+id.replaceAll('-','')].join('\n')});
+  const details=['New website inquiry','Name: '+name,'Email: '+email,'Phone: '+(p.Phone?.phone_number||'Not provided'),'Service: '+service,'Message:',message,'','Open in Notion: https://www.notion.so/'+id.replaceAll('-','')].join('\n');
+  const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const html='<html><body style="margin:0;background:#eae3d7;color:#262a30;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background:#f7f3eb"><tr><td align="center" style="background:#262a30;color:#f7f3eb;border-bottom:3px solid #b89a65;padding:28px 16px"><p style="color:#d9bd8a;font-size:11px;letter-spacing:2px">STUDIO NOTIFICATION</p><h1 style="font:normal 26px Georgia,serif">EASTERN LIGHT PHOTOGRAPHY</h1></td></tr><tr><td style="padding:28px"><h2 style="font:normal 30px Georgia,serif">New website inquiry.</h2><p style="line-height:1.7;overflow-wrap:anywhere">'+escape(details).replace(/\n/g,'<br>')+'</p></td></tr></table></td></tr></table></body></html>';
+  const receipt=await deliver(env,id,'studio',{to:[FROM],reply_to:email,subject:'New website inquiry | Eastern Light Photography',text:details,html});
   await patch({[ALERT]:rich(receipt)});
  }catch(e){errors.push('Studio: '+e.message);}
  if(!plain(p[ACK]))try{
