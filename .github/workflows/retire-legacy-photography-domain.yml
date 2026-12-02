@@ -1,0 +1,77 @@
+name: Retire legacy photography web domain
+on:
+  push:
+    branches: [rebrand-cloudflare-audit]
+    paths: ['.github/workflows/retire-legacy-photography-domain.yml']
+permissions:
+  contents: read
+concurrency:
+  group: eastern-light-legacy-redirect
+  cancel-in-progress: false
+jobs:
+  redirect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Verify routes and install scoped permanent redirect
+        shell: bash
+        run: |
+          set -euo pipefail
+          api=https://api.cloudflare.com/client/v4
+          get() { curl --fail-with-body -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/$1"; }
+          write() { curl --fail-with-body -sS -X "$1" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' --data "$3" "$api/$2"; }
+          old=$(get 'zones?name=longislandphotoco.com')
+          new=$(get 'zones?name=easternlightphoto.com')
+          zone=$(jq -er '.result|select(length==1)|.[0]|select(.status=="active")|.id' <<< "$old")
+          account=$(jq -er '.result[0].account.id' <<< "$new")
+          test "$account" = "$(jq -er '.result[0].account.id' <<< "$old")"
+          echo "::add-mask::$zone"
+          echo "::add-mask::$account"
+          get "accounts/$account/workers/domains" | jq -e '.result | map(select(.hostname == "easternlightphoto.com" or .hostname == "clients.easternlightphoto.com" or .hostname == "admin.easternlightphoto.com" or .hostname == "longislandphotoco.com" or .hostname == "www.longislandphotoco.com" or .hostname == "demo.longislandphotoco.com")) | map({hostname,service})'
+          curl -fsS --max-time 20 https://easternlightphoto.com/ -o /tmp/eastern.html
+          grep -qi 'Eastern Light Photography' /tmp/eastern.html
+          ref=retire_legacy_photography_public
+          rule=$(jq -cn --arg ref "$ref" '{ref:$ref,description:"Canonical Eastern Light website; retain legacy API callbacks and unrelated subdomains",enabled:true,expression:"(http.host in {\"longislandphotoco.com\" \"www.longislandphotoco.com\"} and http.request.method in {\"GET\" \"HEAD\"} and not (http.request.uri.path eq \"/api\" or starts_with(http.request.uri.path, \"/api/\")))",action:"redirect",action_parameters:{from_value:{target_url:{expression:"concat(\"https://easternlightphoto.com\", http.request.uri.path)"},status_code:301,preserve_query_string:true}}}')
+          phase=http_request_dynamic_redirect
+          response=$(mktemp)
+          code=$(curl -sS -o "$response" -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/zones/$zone/rulesets/phases/$phase/entrypoint")
+          if [[ "$code" == 404 ]]; then
+            data=$(jq -cn --arg phase "$phase" --argjson rule "$rule" '{name:"Photography domain canonical redirect",kind:"zone",phase:$phase,rules:[$rule]}')
+            write POST "zones/$zone/rulesets" "$data" | jq -e '.success'
+          elif [[ "$code" == 200 ]]; then
+            ruleset=$(jq -er '.result.id' "$response")
+            existing=$(jq -c --arg ref "$ref" '.result.rules[]? | select(.ref==$ref)' "$response")
+            if [[ -n "$existing" ]]; then
+              id=$(jq -er '.id' <<< "$existing")
+              write PATCH "zones/$zone/rulesets/$ruleset/rules/$id" "$rule" | jq -e '.success'
+            else
+              write POST "zones/$zone/rulesets/$ruleset/rules" "$rule" | jq -e '.success'
+            fi
+          else
+            jq -r '.errors[]? | .message' "$response" >&2
+            exit 1
+          fi
+          get "zones/$zone/rulesets/phases/$phase/entrypoint" | jq -e --arg ref "$ref" '.result.rules|any(.ref==$ref and .enabled==true and .action_parameters.from_value.status_code==301)'
+      - name: Verify exact public redirect and new site
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            headers=$(curl -sS --max-time 15 -D - -o /dev/null 'https://longislandphotoco.com/booking/?session=headshots' || true)
+            if grep -qi '^location: https://easternlightphoto.com/booking/?session=headshots' <<< "$headers" && grep -qE '^HTTP/[0-9.]+ 301' <<< "$headers"; then break; fi
+            sleep 5
+          done
+          grep -qi '^location: https://easternlightphoto.com/booking/?session=headshots' <<< "$headers"
+          grep -qE '^HTTP/[0-9.]+ 301' <<< "$headers"
+          curl -fsSL --max-time 25 https://longislandphotoco.com/ -o /tmp/canonical.html
+          grep -qi 'Eastern Light Photography' /tmp/canonical.html
+          for host in clients.easternlightphoto.com admin.easternlightphoto.com; do
+            curl -fsS --max-time 20 "https://$host/" -o /tmp/portal.html
+            grep -qi 'Eastern Light Photography' /tmp/portal.html
+          done
+          for host in longislandphotoco.com easternlightphoto.com; do
+            curl -fsS --max-time 20 "https://$host/api/booking-webhook" | jq -e '.ready==true'
+          done
+          echo 'Verified permanent public redirect, canonical site, portals and legacy booking API.'
