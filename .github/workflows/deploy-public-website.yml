@@ -59,16 +59,18 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'JS'
           import {agreementPDF} from './agreement.mjs';
-          import {writeFileSync} from 'node:fs';
+          import {PDFDocument,PDFRawStream,decodePDFRawStream} from 'pdf-lib';
+          import assert from 'node:assert/strict';
           const start=new Date().toISOString(),end=new Date(Date.now()+3600000).toISOString();
           const terms={location:'QA only',scope:'QA only',deliverables:'QA only',delivery_timeframe:'QA only',usage_license:'QA only',license_restrictions:'QA only',special_agreements:'QA only'};
           const {pdfBase64,fields}=await agreementPDF({name:'QA Client',email:'qa-client@example.invalid',service:'QA Session',uid:'qa',start,end,quote:0,deposit:0,received:0,terms},{photographer:'Kevin Catizone-Casciano',testMode:true,withFields:true});
           if(fields.flat().length!==2)throw Error('Missing signature fields');
-          writeFileSync('/tmp/qa-agreement.pdf',Buffer.from(pdfBase64,'base64'));
+          const pdf=await PDFDocument.load(Buffer.from(pdfBase64,'base64'));
+          const streams=pdf.context.enumerateIndirectObjects().map(([,o])=>o).filter(o=>o instanceof PDFRawStream).map(o=>{try{return Buffer.from(decodePDFRawStream(o).decode()).toString('ascii').toUpperCase();}catch{return '';}}).join('\n');
+          const encoded=s=>Buffer.from(s,'ascii').toString('hex').toUpperCase();
+          assert.ok(streams.includes(encoded('kevin@easternlightphoto.com')),'Rendered PDF missing branded contact');
+          assert.ok(!streams.includes(encoded('kevincasciano.work@gmail.com')),'Private signing address leaked into rendered PDF');
           JS
-          pdftotext /tmp/qa-agreement.pdf /tmp/qa-agreement.txt
-          grep -Fq 'kevin@easternlightphoto.com' /tmp/qa-agreement.txt
-          ! grep -Fq 'kevincasciano.work@gmail.com' /tmp/qa-agreement.txt
           echo 'Rendered agreement contains branded contact, excludes private signing inbox.'
       - name: Verify legacy redirect isolation
         run: |
