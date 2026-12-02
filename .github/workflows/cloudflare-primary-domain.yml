@@ -36,13 +36,15 @@ jobs:
           if [[ -n "$existing" ]]; then
             [[ "$existing" == "longislandphotoco" ]] || { echo "Conflicting Worker binding"; exit 1; }
           else
-            echo "Preflight: checking destination DNS records"
-            dns=$(api "zones/$zone/dns_records?name=easternlightphoto.com")
-            jq -e '.result|all(.type!="A" and .type!="AAAA" and .type!="CNAME")' <<< "$dns" >/dev/null || { echo "Conflicting apex DNS record; refusing replacement"; exit 1; }
+            echo "Preflight: checking public DNS for an existing apex destination"
+            for type in A AAAA CNAME; do
+              records=$(dig +short easternlightphoto.com "$type")
+              [[ -z "$records" ]] || { echo "Existing public $type record; refusing replacement"; exit 1; }
+            done
             payload=$(jq -nc --arg zone "$zone" '{hostname:"easternlightphoto.com",service:"longislandphotoco",zone_id:$zone,enabled:true}')
             echo "Write: attaching destination domain"
-            result=$(curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' -d "$payload" "https://api.cloudflare.com/client/v4/accounts/$account/workers/domains")
-            jq -e '.success==true and .result.hostname=="easternlightphoto.com" and .result.service=="longislandphotoco"' <<< "$result" >/dev/null
+            result=$(curl -sS -X PUT -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' -d "$payload" "https://api.cloudflare.com/client/v4/accounts/$account/workers/domains")
+            jq -e '.success==true and .result.hostname=="easternlightphoto.com" and .result.service=="longislandphotoco"' <<< "$result" >/dev/null || { jq -r '.errors[]? | "Cloudflare error \(.code): \(.message)"' <<< "$result"; exit 1; }
           fi
           echo "Verify: checking both bindings"
           updated=$(api "accounts/$account/workers/domains")
