@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: 752b743ed6497eb458155b72acb1ab18335ce834
+          ref: 868aaa682329dc1c70dd60f5136d3466ecbc3bb1
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -53,7 +53,7 @@ jobs:
             grep -Fq '#b89a65' "$file"
             ! grep -Eqi '#(e3e1d4|22241f|f1efe5|696c5e)' "$file"
           done
-          node --test test/contract-approval-trigger.test.mjs contract-approval.test.mjs test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs test/inquiry-validation.test.mjs
+          node --test test/complimentary-pending-booking.test.mjs test/contract-approval-trigger.test.mjs contract-approval.test.mjs test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs test/inquiry-validation.test.mjs
       - name: Verify rendered agreement business contact
         run: |
           set -euo pipefail
