@@ -115,9 +115,9 @@ async function mail(env,to,subject,heading,body,action=null,idem=null,otp=false)
  const accessBlock=accessCode?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:24px 0;border:1px solid #b5a98a;background:#e9e5d9"><tr><td style="padding:20px 14px"><p style="font-size:12px;font-weight:bold;letter-spacing:1.2px;margin:0 0 10px;color:#45483e">YOUR PRIVATE ACCESS CODE</p><p style="font-family:Courier New,monospace;font-size:21px;font-weight:bold;color:#22241f;margin:0 0 16px;line-height:1.4;overflow-wrap:break-word">'+escaped(accessCode)+'</p><p style="font-size:14px;line-height:1.6;margin:0 0 6px"><strong>1.</strong> Tap the button below.</p>'+(galleryLink?'<p style="font-size:14px;line-height:1.6;margin:0 0 12px"><strong>2.</strong> Enter the access code above. No email address required.</p>':'<p style="font-size:14px;line-height:1.6;margin:0 0 6px"><strong>2.</strong> Enter your booking email: <strong style="overflow-wrap:anywhere">'+escaped(to)+'</strong></p><p style="font-size:14px;line-height:1.6;margin:0 0 12px"><strong>3.</strong> Enter the access code above.</p>')+'<p style="font-size:13px;line-height:1.5;margin:0;color:#45483e">Save this email. Your code is reusable; keep it private.</p></td></tr></table>':'';
  const buttonLabel=action&&action.startsWith('https://'+ADMIN+'/')?'Open studio portal':clientLink&&new URL(action).searchParams.has('gallery')?'Open your gallery':'Open your client portal';
  const b=escaped(body).replace(/\n/g,'<br>'),link=action?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:20px 0 28px"><tr><td align="center" bgcolor="#22241f"><a style="padding:16px 20px;background:#22241f;color:#f1efe5;text-decoration:none;display:block;font-size:16px;font-weight:bold;text-align:center" href="'+escaped(action)+'">'+buttonLabel+'</a></td></tr></table>':'';
- const html='<!doctype html><html><body style="margin:0;background:#e3e1d4;color:#22241f;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" style="max-width:620px;background:#f1efe5"><tr><td align="center" style="background:#22241f;color:#f1efe5;padding:24px 16px"><p style="font-size:11px;letter-spacing:2px">EST. 2026 · LONG ISLAND, NY</p><h1 style="font:normal 26px Georgia">LONG ISLAND PHOTO CO.</h1></td></tr><tr><td style="padding:24px 20px"><h2 style="font:normal 30px Georgia;margin:0 0 16px">'+escaped(heading)+'</h2>'+(accessCode?accessBlock+link+'<p style="line-height:1.7">'+b+'</p>':'<p style="line-height:1.7">'+b+'</p>'+link)+'<p>Kevin Catizone-Casciano<br>Long Island Photo Co.</p></td></tr><tr><td align="center" style="padding:24px;background:#22241f;color:#f1efe5">inquiry@longislandphotoco.com</td></tr></table></td></tr></table></body></html>';
+ const html='<!doctype html><html><body style="margin:0;background:#e3e1d4;color:#22241f;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" style="max-width:620px;background:#f1efe5"><tr><td align="center" style="background:#22241f;color:#f1efe5;padding:24px 16px"><p style="font-size:11px;letter-spacing:2px">EST. 2026 · LONG ISLAND, NY</p><h1 style="font:normal 26px Georgia">EASTERN LIGHT PHOTOGRAPHY</h1></td></tr><tr><td style="padding:24px 20px"><h2 style="font:normal 30px Georgia;margin:0 0 16px">'+escaped(heading)+'</h2>'+(accessCode?accessBlock+link+'<p style="line-height:1.7">'+b+'</p>':'<p style="line-height:1.7">'+b+'</p>'+link)+'<p>Kevin Catizone-Casciano<br>Eastern Light Photography</p></td></tr><tr><td align="center" style="padding:24px;background:#22241f;color:#f1efe5">inquiry@longislandphotoco.com</td></tr></table></td></tr></table></body></html>';
  const plainAccess=accessCode?'\n\nYOUR PRIVATE ACCESS CODE\nYour reusable client access code: '+accessCode+'\n\n1. Open your '+(galleryLink?'gallery':'client portal')+'.'+(galleryLink?'\n2. Enter the access code above. No email address required.':'\n2. Enter your booking email: '+to+'\n3. Enter the access code above.')+'\nSave this email. Your code is reusable; keep it private.':'';
- const payload=JSON.stringify({from:'Long Island Photo Co. <'+FROM+'>',to:[to],reply_to:FROM,subject,html,text:heading+(accessCode?plainAccess+'\n\n'+buttonLabel+': '+action+'\n\n'+body:'\n\n'+body+(action?'\n\n'+action:''))+'\n\nKevin Catizone-Casciano\nLong Island Photo Co.'});
+ const payload=JSON.stringify({from:'Eastern Light Photography <'+FROM+'>',to:[to],reply_to:FROM,subject,html,text:heading+(accessCode?plainAccess+'\n\n'+buttonLabel+': '+action+'\n\n'+body:'\n\n'+body+(action?'\n\n'+action:''))+'\n\nKevin Catizone-Casciano\nEastern Light Photography'});
  // A transient failure is retried immediately with the SAME request/key for OTPs.
  // Ordinary gallery notification behavior is unchanged.
  const options={method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json',...(idem?{'Idempotency-Key':idem}:{})},body:payload};
@@ -152,7 +152,7 @@ async function startAuth(req,env,role){
  await run(env,'INSERT INTO challenges(id,email,role,digest,expires_at) VALUES(?,?,?,?,?)',id,addr,role,digest,now+10*60000);
  const start=Date.now();
  try{
-  const providerId=await mail(env,addr,'Your secure sign-in code | Long Island Photo Co.','Your sign-in code: '+code,'Enter this six-digit code in the '+(role==='admin'?'administrator':'client')+' portal. It expires in 10 minutes. If you did not request this code, ignore this email.'+(role==='client'?'\n\nYour reusable client access code: '+await clientAccessCode(env,addr)+'\nKeep it private and use it with your booking email for future sign-ins.':''),null,'portal-auth-'+id,true);
+  const providerId=await mail(env,addr,'Your secure sign-in code | Eastern Light Photography','Your sign-in code: '+code,'Enter this six-digit code in the '+(role==='admin'?'administrator':'client')+' portal. It expires in 10 minutes. If you did not request this code, ignore this email.'+(role==='client'?'\n\nYour reusable client access code: '+await clientAccessCode(env,addr)+'\nKeep it private and use it with your booking email for future sign-ins.':''),null,'portal-auth-'+id,true);
   console.info('Portal email code accepted',{role,providerId,elapsedMs:Date.now()-start});
  }catch(e){
   await run(env,'DELETE FROM challenges WHERE id=?',id);
@@ -284,7 +284,7 @@ async function advance(env,g,now=Date.now()){
  if(!fresh||!available(fresh,now))return;
  if(!fresh.notified_at){
   if(fresh.released_at&&now-fresh.released_at>23*HOUR){const note='REVIEW REQUIRED: delivery email outcome unknown; inspect Resend before retrying.';await run(env,'UPDATE galleries SET note=? WHERE id=?',note,fresh.id);await galleryDiagnostic(env,fresh,note);return;}
-  try{const receipt=await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Your photographs are ready | Long Island Photo Co.','Your photographs are ready.','Your gallery is now available. Sign in to view and download your images. Your current access deadline is '+new Date(fresh.expires_at).toLocaleDateString('en-US',{timeZone:'America/New_York',dateStyle:'long'})+'.',galleryUrl(fresh),'portal-delivery-'+fresh.id);
+  try{const receipt=await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Your photographs are ready | Eastern Light Photography','Your photographs are ready.','Your gallery is now available. Sign in to view and download your images. Your current access deadline is '+new Date(fresh.expires_at).toLocaleDateString('en-US',{timeZone:'America/New_York',dateStyle:'long'})+'.',galleryUrl(fresh),'portal-delivery-'+fresh.id);
    if(!receipt)throw Error('Delivery email acknowledgement missing');
    await run(env,'UPDATE galleries SET notified_at=? WHERE id=?',now,fresh.id);
   }catch{await run(env,"UPDATE galleries SET note='Delivery email failed. Will retry.' WHERE id=?",fresh.id);await galleryDiagnostic(env,fresh,'Delivery email failed; safe automatic retry pending.')}
@@ -300,7 +300,7 @@ async function advance(env,g,now=Date.now()){
   }catch{await run(env,"UPDATE galleries SET note='Delivery email sent; Notion delivery-date sync pending.' WHERE id=?",sent.id);await galleryDiagnostic(env,sent,'Delivery email accepted; Notion delivery-date sync pending.')}
  }
  if(sent&&available(sent,now)&&sent.notified_at&&!sent.reminder_at&&sent.expires_at-now<=7*DAY){
-  try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Gallery access ends soon | Long Island Photo Co.','A reminder to download your photographs.','Your gallery access ends within seven days. Please download your files and keep a personal backup.',galleryUrl(sent),'portal-expiry-'+sent.id+'-'+sent.expires_at);await run(env,'UPDATE galleries SET reminder_at=? WHERE id=? AND expires_at=?',now,sent.id,sent.expires_at)}catch{}
+  try{await mail(env,fresh.client_email,(fresh.test?'TEST — ':'')+'Gallery access ends soon | Eastern Light Photography','A reminder to download your photographs.','Your gallery access ends within seven days. Please download your files and keep a personal backup.',galleryUrl(sent),'portal-expiry-'+sent.id+'-'+sent.expires_at);await run(env,'UPDATE galleries SET reminder_at=? WHERE id=? AND expires_at=?',now,sent.id,sent.expires_at)}catch{}
  }
 }
 const preparationUrl=id=>'https://'+CLIENT+'/?prepare='+id;
@@ -450,14 +450,14 @@ async function preparationJob(env,now){
   if(processed++>=3)break;
   try{
    if(env.PORTAL_PREPARATION_STANDALONE!=='yes'&&!(await first(env,'SELECT sent_at FROM preparation_mail WHERE project_id=?',p.id))?.sent_at)continue;
-   const g=guideFor(p),body='Thank you for completing your agreement with Long Island Photo Co. Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us prepare for the agreed session. '+(isComplimentary(p.properties)?'Your complimentary booking discount has already been applied. No deposit is due.':'If you have questions about your agreement, please contact the studio.')+'\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
+   const g=guideFor(p),body='Thank you for completing your agreement with Eastern Light Photography Your '+g.title.toLowerCase()+' preparation guide and private questionnaire are ready. Please sign in with your booking email and share your preferences before the session. Your responses help us prepare for the agreed session. '+(isComplimentary(p.properties)?'Your complimentary booking discount has already been applied. No deposit is due.':'If you have questions about your agreement, please contact the studio.')+'\n\nBefore your session:\n'+g.guide.map((item,i)=>(i+1)+'. '+item).join('\n');
    await run(env,'INSERT OR IGNORE INTO preparation_mail(project_id,claimed_at,client_email,payload) VALUES(?,?,?,?)',p.id,now,p.client_email,body);
    const item=await first(env,'SELECT * FROM preparation_mail WHERE project_id=?',p.id);
    if(!item||item.client_email!==p.client_email)continue;
    if(!item.sent_at){
     // Do not retry an ambiguous send beyond the provider's idempotency window.
     if(now-item.claimed_at>23*HOUR){console.warn('Preparation email needs manual review');continue}
-    const id=await mail(env,item.client_email,'Prepare for your photography session | Long Island Photo Co.','Let’s prepare for your session.',item.payload,preparationUrl(p.id),'portal-prep-'+p.id);
+    const id=await mail(env,item.client_email,'Prepare for your photography session | Eastern Light Photography','Let’s prepare for your session.',item.payload,preparationUrl(p.id),'portal-prep-'+p.id);
     if(!id)throw Error('Preparation email acknowledgement missing');
     await run(env,'UPDATE preparation_mail SET sent_at=? WHERE project_id=? AND sent_at IS NULL',now,p.id);
    }
@@ -477,7 +477,7 @@ async function proofSync(env,g){
  await proofVerify(env,g);
  if(g.proof_state==='open'&&!g.proof_notified_at){
   if(Date.now()-g.proof_opened_at>23*HOUR){console.warn('Proof invitation needs manual review');return}
-  const id=await mail(env,g.client_email,'Select your photographs | Long Island Photo Co.','Your proofs are ready.','Your private watermarked previews are available for review. Choose your favorite images within the selection limit and submit them for editing. These are previews only; finished downloads remain subject to your agreement and final payment.',galleryUrl(g),'proof-open-'+g.id+'-'+g.proof_version);
+  const id=await mail(env,g.client_email,'Select your photographs | Eastern Light Photography','Your proofs are ready.','Your private watermarked previews are available for review. Choose your favorite images within the selection limit and submit them for editing. These are previews only; finished downloads remain subject to your agreement and final payment.',galleryUrl(g),'proof-open-'+g.id+'-'+g.proof_version);
   if(!id)throw Error('Proof email acknowledgement missing');
   await run(env,'UPDATE galleries SET proof_notified_at=? WHERE id=? AND proof_version=?',Date.now(),g.id,g.proof_version);
  }
@@ -488,7 +488,7 @@ async function proofSync(env,g){
  }
  if(g.proof_state==='submitted'&&!g.proof_admin_notified_at){
   if(Date.now()-g.proof_submitted_at>23*HOUR){console.warn('Proof selection notification needs manual review');return}
-  const id=await mail(env,email(env.PORTAL_ADMIN_EMAIL),'Client proof selections received | Long Island Photo Co.','Client selections are ready.',g.client_name+' submitted '+selectedIds(g).length+' image selections. Open the studio portal to review the filenames and prepare the final edited photographs.', 'https://'+ADMIN+'/?gallery='+g.id,'proof-submit-'+g.id+'-'+g.proof_version);
+  const id=await mail(env,email(env.PORTAL_ADMIN_EMAIL),'Client proof selections received | Eastern Light Photography','Client selections are ready.',g.client_name+' submitted '+selectedIds(g).length+' image selections. Open the studio portal to review the filenames and prepare the final edited photographs.', 'https://'+ADMIN+'/?gallery='+g.id,'proof-submit-'+g.id+'-'+g.proof_version);
   if(!id)throw Error('Proof selection acknowledgement missing');
   await run(env,'UPDATE galleries SET proof_admin_notified_at=? WHERE id=? AND proof_version=?',Date.now(),g.id,g.proof_version);
  }
