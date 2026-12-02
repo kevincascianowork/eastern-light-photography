@@ -203,7 +203,7 @@ export async function bookingWebhook(request,env){
  const paid=kind==='BOOKING_PAID';
  const pendingComp=Boolean(current&&getText(current.properties['Discount status'])==='Pending'&&getText(current.properties['Session type'])==='Complimentary photography session'&&!getText(current.properties['Complimentary booking authorization'])&&!getText(current.properties['Contract document ID']));
  if(paid&&p.status!=='ACCEPTED')return json({ok:true,ignored:true});
- if(!paid&&prev&&new Date(prev)>=stamp&&!pendingComp)return json({ok:true,ignored:true});
+ if(!paid&&prev&&(new Date(prev)>stamp||(new Date(prev).getTime()===stamp.getTime()&&(!pendingComp||kind==='BOOKING_CANCELLED'))))return json({ok:true,ignored:true});
  const canceled=kind==='BOOKING_CANCELLED',a=p.attendees?.[0]||{},slug=String(p.type||p.eventType?.slug||'');
  let key=types[slug]?slug:Object.keys(types).find(k=>types[k][0].toLowerCase()===slug.toLowerCase());
  const comp=complimentaryEvent(p)||Boolean(current&&isComplimentary(current.properties));
