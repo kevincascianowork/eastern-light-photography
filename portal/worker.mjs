@@ -1,3 +1,4 @@
+import {appendAudit,auditedDownload,auditRows,auditSummary,signAudit} from './delivery-audit.mjs';
 import {isComplimentary,signedComplimentary} from './complimentary.mjs';
 import {shell,css,script} from './ui.mjs';
 import {makeZip,zipEntries} from './zip.mjs';
@@ -555,7 +556,19 @@ async function adminProof(req,env,g,sub){
  fail(404,'Not found.');
 }
 
-async function prepAndProofJob(env){if(!configured(env))return;try{await preparationJob(env,Date.now())}catch{console.warn('Preparation scheduler unavailable')}try{await proofJob(env)}catch{console.warn('Proof scheduler unavailable')}}
+async function prepAndProofJob(env){if(!configured(env))return;try{await preparationJob(env,Date.now())}catch{console.warn('Preparation scheduler unavailable')}try{await proofJob(env)}catch{console.warn('Proof scheduler unavailable')}try{await syncDeliveryAudit(env)}catch{console.warn('Delivery audit sync unavailable')}}
+async function syncDeliveryAudit(env){
+ const pending=await all(env,"SELECT a.project_id,MAX(a.rowid) AS watermark FROM delivery_audit a LEFT JOIN delivery_audit_sync s ON a.project_id=s.project_id WHERE a.project_id IS NOT NULL GROUP BY a.project_id HAVING MAX(a.rowid)>COALESCE(MAX(s.synced_at),0) ORDER BY watermark LIMIT 2");
+ for(const item of pending)try{
+  const rows=await all(env,'SELECT payload,signature FROM delivery_audit WHERE project_id=? AND rowid<=? ORDER BY occurred_at,id',item.project_id,item.watermark);
+  const events=rows.map(r=>({event:JSON.parse(r.payload),signature:r.signature})).filter(r=>!r.event.test);
+  if(!events.length)continue;
+  const p=projectInfo(await notion(env,'pages/'+item.project_id));if(!p||events.some(r=>r.event.client_email!==p.client_email))continue;
+  const summary=auditSummary(events),date=v=>({date:v?{start:v}:null});
+  await notion(env,'pages/'+item.project_id,'PATCH',{properties:{'First download':date(summary.first_download),'Latest download':date(summary.last_download),'Receipt acknowledged':date(summary.receipt_acknowledged),'Delivery evidence':richText(summary.completed_transfers+' completed server transfer(s); '+(summary.receipt_acknowledged?'receipt acknowledged':'receipt not acknowledged')+'. See studio delivery audit.')}});
+  await run(env,'INSERT INTO delivery_audit_sync(project_id,synced_at) VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET synced_at=MAX(synced_at,excluded.synced_at)',item.project_id,item.watermark);
+ }catch{console.warn('Delivery audit Notion sync pending')}
+}
 async function job(env){
  if(!configured(env))return;const now=Date.now();
  await run(env,'DELETE FROM challenges WHERE expires_at<=?',now);
@@ -570,7 +583,7 @@ async function job(env){
  for(const g of gs)try{await advance(env,g,now)}catch{console.error('Portal gallery job failed')}
 }
 function view(g){return {id:g.id,title:g.title,client_name:g.client_name,state:g.state,available:available(g),expires_at:g.expires_at,test:!!g.test,proof_state:!g.test&&g.state==='draft'?g.proof_state:'off'}}
-async function clientRoute(req,env,s,path){
+async function clientRoute(req,env,s,path,ctx){
  if(path.startsWith('/api/discounts/'))return clientDiscount(req,env,s,path);
  if(path==='/api/preparation'||path.startsWith('/api/preparation/'))return prepRoute(req,env,s,path);
  if(path==='/api/galleries'&&req.method==='GET'){
@@ -585,27 +598,33 @@ async function clientRoute(req,env,s,path){
  if(!sub&&req.method==='GET'){
   let details=null;if(!g.test)try{const p=await getProject(env,g);details={date:p.date,total:p.total,received:p.received,payment:p.complimentary?'Complimentary — no payment due':p.payment,contract:p.contract,invoice:p.invoice,agreement:p.agreement}}catch{}
   const photos=available(g)&&(g.test||env.PORTAL_DELIVERY_ENABLED==='yes')?await all(env,'SELECT p.id,p.filename,p.original_size,EXISTS(SELECT 1 FROM favorites f WHERE f.gallery_id=p.gallery_id AND f.photo_id=p.id AND f.client_email=?) AS favorite FROM photos p WHERE p.gallery_id=? ORDER BY p.created_at,p.id',s.email,g.id):[];
-  return json({gallery:{...view(g),available:available(g)&&(g.test||env.PORTAL_DELIVERY_ENABLED==='yes')},details,photos});
+  return json({gallery:{...view(g),available:available(g)&&(g.test||env.PORTAL_DELIVERY_ENABLED==='yes')},details,photos,receipt_acknowledged:await first(env,"SELECT occurred_at FROM delivery_audit WHERE gallery_id=? AND kind='receipt_acknowledged' LIMIT 1",g.id).then(r=>r?.occurred_at||null)});
  }
  if(!available(g)||(!g.test&&env.PORTAL_DELIVERY_ENABLED!=='yes'))fail(403,'Gallery is not available for download.');
+ if(sub==='receipt'&&req.method==='POST'){const data=await readJson(req);if(data.confirm!==true)fail(400,'Explicit receipt acknowledgment required.');const old=await first(env,"SELECT occurred_at FROM delivery_audit WHERE gallery_id=? AND kind='receipt_acknowledged' LIMIT 1",g.id);if(!old){try{await appendAudit(env,g,s,req,'receipt_acknowledged','receipt:'+g.id,{statement:'I confirm that I received my photographs.'})}catch(e){if(!await first(env,"SELECT id FROM delivery_audit WHERE gallery_id=? AND kind='receipt_acknowledged' LIMIT 1",g.id))throw e}}return json({ok:true});}
  const photo=sub.match(/^photos\/([a-f0-9-]{36})\/(original|web|favorite)$/i);
  if(photo&&validId(photo[1])){
   const p=await first(env,'SELECT * FROM photos WHERE id=? AND gallery_id=?',photo[1],g.id);if(!p)fail(404,'Image not found.');
   if(photo[2]==='favorite'&&req.method==='POST'){const {favorite}=await readJson(req);if(favorite===true)await run(env,'INSERT OR IGNORE INTO favorites(gallery_id,photo_id,client_email) VALUES(?,?,?)',g.id,p.id,s.email);else await run(env,'DELETE FROM favorites WHERE gallery_id=? AND photo_id=? AND client_email=?',g.id,p.id,s.email);return json({ok:true})}
   if(['original','web'].includes(photo[2])&&req.method==='GET'){
    const obj=await env.GALLERIES.get(p[photo[2]+'_key']);if(!obj)fail(404,'Image unavailable.');
-   return response(obj.body,200,{'Content-Type':'image/jpeg','Content-Length':String(obj.size),'Content-Disposition':photo[2]==='original'||new URL(req.url).searchParams.has('download')?'attachment; filename="'+p.filename.replace(/[^a-zA-Z0-9._ -]/g,'_')+'"':'inline'});
+   const attachment=photo[2]==='original'||new URL(req.url).searchParams.has('download');
+   const body=attachment?await auditedDownload(env,g,s,req,obj.body,obj.size,[{photo_id:p.id,filename:p.filename,variant:photo[2],size:obj.size,crc32:p[photo[2]+'_crc'],etag:obj.etag||null,sha256:p[photo[2]+'_sha256']||null}],ctx):obj.body;
+   return response(body,200,{'Content-Type':'image/jpeg','Content-Length':String(obj.size),'Content-Disposition':photo[2]==='original'||new URL(req.url).searchParams.has('download')?'attachment; filename="'+p.filename.replace(/[^a-zA-Z0-9._ -]/g,'_')+'"':'inline'});
   }
  }
  const zip=sub.match(/^download\/(original|web)(?:\/(\d+))?$/);if(zip&&req.method==='GET'){
   const ps=await all(env,'SELECT * FROM photos WHERE gallery_id=? ORDER BY created_at,id',g.id);
   if(!ps.length)fail(404,'No photos.');
   const part=Number(zip[2]||1);if(!Number.isInteger(part)||part<1||part>Math.ceil(ps.length/40))fail(404,'Download part not found.');
-  const file=makeZip(zipEntries(ps.slice((part-1)*40,part*40),zip[1]),env.GALLERIES);
-  return response(file.body,200,{'Content-Type':'application/zip','Content-Length':String(file.size),'Content-Disposition':'attachment; filename="LIPC-'+zip[1]+'-gallery-part-'+part+'.zip"'});
+  const selected=ps.slice((part-1)*40,part*40),file=makeZip(zipEntries(selected,zip[1]),env.GALLERIES);
+  const manifest=selected.map(p=>({photo_id:p.id,filename:p.filename,variant:zip[1],size:p[zip[1]+'_size'],crc32:p[zip[1]+'_crc'],sha256:p[zip[1]+'_sha256']||null}));
+  const body=await auditedDownload(env,g,s,req,file.body,file.size,manifest,ctx);
+  return response(body,200,{'Content-Type':'application/zip','Content-Length':String(file.size),'Content-Disposition':'attachment; filename="LIPC-'+zip[1]+'-gallery-part-'+part+'.zip"'});
  }
  fail(404,'Not found.');
 }
+async function fileHash(f){if(typeof crypto.DigestStream==='function'){const digest=new crypto.DigestStream('SHA-256');await f.stream().pipeTo(digest);return hex(await digest.digest)}return hex(await crypto.subtle.digest('SHA-256',await f.arrayBuffer()))}
 const validFile=async(f,max)=>f&&typeof f.arrayBuffer==='function'&&f.size>=4&&f.size<=max&&f.type==='image/jpeg'&&((b)=>b[0]===255&&b[1]===216&&b[2]===255)(new Uint8Array(await f.slice(0,3).arrayBuffer()));
 const crcValid=x=>typeof x==='string'&&/^\d{1,10}$/.test(x)&&Number(x)<=0xffffffff;
 const retentionUntil=g=>!g.test&&(g.released_at||g.notified_at)?Math.max(g.released_at||0,g.notified_at||0)+365*DAY:null;
@@ -662,6 +681,15 @@ async function permanentlyDelete(env,g,data){
 }
 async function adminRoute(req,env,s,path){
  if(path==='/api/discounts'||path.startsWith('/api/discounts/'))return adminDiscount(req,env,s,path);
+ if(path==='/api/delivery-audit'&&req.method==='GET'){
+  const rows=await all(env,"SELECT gallery_id,project_id,client_email,MAX(occurred_at) AS last_event,COUNT(*) AS events FROM delivery_audit GROUP BY gallery_id,project_id,client_email ORDER BY last_event DESC");return json({galleries:rows});
+ }
+ const audit=path.match(/^\/api\/delivery-audit\/([a-f0-9-]{36})(?:\/(export))?$/i);
+ if(audit&&validId(audit[1])&&req.method==='GET'){
+  const rows=await auditRows(env,audit[1]),summary=auditSummary(rows);
+  if(audit[2]){const checks=await Promise.all(rows.map(async r=>r.signature===await signAudit(env.PORTAL_AUTH_SECRET,JSON.stringify(r.event))));let project=null;const pid=rows.find(r=>r.event.project_id)?.event.project_id;if(pid)try{const p=projectInfo(await notion(env,'pages/'+pid));if(p&&rows.every(r=>r.event.client_email===p.client_email))project={source:'Current Notion project references; reconcile against Stripe and SignWell before submitting',project_id:p.id,title:p.title,booking_uid:rt(p.properties['Booking UID']),session_date:p.date,contract_document_id:rt(p.properties['Contract document ID']),contract_signed_on:p.properties['Contract signed']?.date?.start||null,signed_agreement:p.agreement,payment_reference:rt(p.properties['Payment reference']),stripe_invoice_id:rt(p.properties['Stripe invoice ID']),invoice_url:p.invoice,quoted_total:p.total,recorded_received:p.received,recorded_payment_status:p.payment};}catch{}const packet={version:1,generated_at:new Date().toISOString(),gallery_id:audit[1],project,summary,integrity:checks.every(Boolean)?'HMAC verified':'signature mismatch or secret rotated',limitation:'Server stream completion is not proof of saving or viewing on a client device. A receipt acknowledgment is a separate client statement.',events:rows};return json(packet,200,{'Content-Disposition':'attachment; filename="LIPC-delivery-evidence-'+audit[1]+'.json"'});}
+  return json({summary,events:rows.map(({event:e})=>({kind:e.kind,occurred_at:e.occurred_at,request_id:e.request_id,outcome:e.outcome,bytes_streamed:e.bytes_streamed,expected_bytes:e.expected_bytes,manifest:e.manifest}))});
+ }
  if(path==='/api/galleries'&&req.method==='GET'){
   const gs=await all(env,'SELECT g.*, COALESCE(p.photo_count,0) AS photo_count,COALESCE(p.storage_bytes,0)+COALESCE(pr.proof_bytes,0) AS storage_bytes FROM galleries g LEFT JOIN (SELECT gallery_id,COUNT(*) AS photo_count,SUM(original_size+web_size) AS storage_bytes FROM photos GROUP BY gallery_id) p ON p.gallery_id=g.id LEFT JOIN (SELECT gallery_id,SUM(size) AS proof_bytes FROM proof_photos GROUP BY gallery_id) pr ON pr.gallery_id=g.id ORDER BY created_at DESC');
   return json({test_enabled:testEnabled(env),delivery_status:deliveryStatus(env),galleries:gs.map(g=>adminView(env,g,g.storage_bytes,g.photo_count)),storage:{bytes:gs.reduce((n,g)=>n+g.storage_bytes,0),photos:gs.reduce((n,g)=>n+g.photo_count,0),archived:gs.filter(g=>g.archived_at).length}});
@@ -715,8 +743,8 @@ async function adminRoute(req,env,s,path){
   const stats=await first(env,'SELECT COUNT(*) AS count,COALESCE(SUM(original_size+web_size),0) AS size FROM photos WHERE gallery_id=?',g.id);
   if(stats.count>=MAX_PHOTOS||stats.size+orig.size+web.size>MAX_BYTES)fail(413,'Gallery limit: 500 photos or 2 GB.');
   const id=uuid(),o='g/'+g.id+'/'+id+'-original.jpg',w='g/'+g.id+'/'+id+'-web.jpg',name=clean(orig.name,120).replace(/[^a-zA-Z0-9._ -]/g,'_').replace(/\.jpe?g$/i,'')+'.jpg';
-  try{await env.GALLERIES.put(o,orig,{httpMetadata:{contentType:'image/jpeg'}});await env.GALLERIES.put(w,web,{httpMetadata:{contentType:'image/jpeg'}});
-   const added=await run(env,"INSERT INTO photos(id,gallery_id,filename,original_key,web_key,original_size,web_size,original_crc,web_crc,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM galleries WHERE id=? AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL) AND (SELECT COUNT(*) FROM photos WHERE gallery_id=?)<? AND (SELECT COALESCE(SUM(original_size+web_size),0) FROM photos WHERE gallery_id=?)+?<=?",id,g.id,name,o,w,orig.size,web.size,Number(oc),Number(wc),Date.now(),g.id,g.id,MAX_PHOTOS,g.id,orig.size+web.size,MAX_BYTES);
+  try{const oh=await fileHash(orig),wh=await fileHash(web);await env.GALLERIES.put(o,orig,{httpMetadata:{contentType:'image/jpeg'}});await env.GALLERIES.put(w,web,{httpMetadata:{contentType:'image/jpeg'}});
+   const added=await run(env,"INSERT INTO photos(id,gallery_id,filename,original_key,web_key,original_size,web_size,original_crc,web_crc,created_at,original_sha256,web_sha256) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM galleries WHERE id=? AND state='draft' AND archived_at IS NULL AND deleting_at IS NULL) AND (SELECT COUNT(*) FROM photos WHERE gallery_id=?)<? AND (SELECT COALESCE(SUM(original_size+web_size),0) FROM photos WHERE gallery_id=?)+?<=?",id,g.id,name,o,w,orig.size,web.size,Number(oc),Number(wc),Date.now(),oh,wh,g.id,g.id,MAX_PHOTOS,g.id,orig.size+web.size,MAX_BYTES);
    if(added.meta.changes!==1)throw new Failure(409,'Gallery changed or limit reached.');
   }catch(e){await Promise.allSettled([env.GALLERIES.delete(o),env.GALLERIES.delete(w)]);throw e}
   return json({ok:true,id},201);
@@ -759,7 +787,7 @@ async function adminRoute(req,env,s,path){
  if(preview&&req.method==='GET'){const p=await first(env,'SELECT * FROM photos WHERE id=? AND gallery_id=?',preview[1],g.id);if(!p)fail(404,'Image unavailable.');const o=await env.GALLERIES.get(p.web_key);if(!o)fail(404,'Image unavailable.');return response(o.body,200,{'Content-Type':'image/jpeg','Content-Length':String(o.size)})}
  fail(404,'Not found.');
 }
-export default {async fetch(req,env){
+export default {async fetch(req,env,ctx){
  try{
   const url=new URL(req.url),role=url.hostname===ADMIN?'admin':url.hostname===CLIENT?'client':null,path=url.pathname;
   if(!role)return response('Not found',404);
@@ -776,13 +804,14 @@ export default {async fetch(req,env){
   if(path==='/api/admin-pin/login'&&req.method==='POST'&&role==='admin')return await pinSignIn(req,env);
   const s=await session(req,env,role);
   if(path==='/api/session'&&req.method==='GET'){
-   if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1',discounts:'v1',client_access:'v1'});
+   if(role!=='admin')return json({signed_in:!!s,role,preparation:'v1',proofing:'v1',discounts:'v1',client_access:'v1',delivery_audit:'v1'});
    const addr=email(env.PORTAL_ADMIN_EMAIL),settings=await pinSettings(env,addr);
-   return json({signed_in:!!s,role,gallery_management:'v5',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
+   return json({signed_in:!!s,role,gallery_management:'v5',delivery_audit:'v1',preparation:'v1',proofing:'v1',discounts:'v1',delivery_status:deliveryStatus(env),test_mode:testEnabled(env),pin_available:!!await trustedDevice(req,env,addr,settings),...(s?{pin_configured:!!settings,pin_setup_allowed:!!s.email_verified_at&&s.email_verified_at>Date.now()-10*60000}:{})});
   }
   if(!s)fail(401,'Sign in to continue.');
   if(path==='/api/admin-pin/setup'&&role==='admin'&&req.method==='POST')return await setAdminPin(req,env,s);
   if(path==='/api/sign-out'&&req.method==='POST'){await run(env,'DELETE FROM sessions WHERE digest=?',s.digest);return json({ok:true},200,{'Set-Cookie':cookie('',0)})}
-  return await (role==='admin'?adminRoute:clientRoute)(req,env,s,path);
+  return await (role==='admin'?adminRoute:clientRoute)(req,env,s,path,ctx);
  }catch(e){if(e instanceof Failure)return json({error:e.message},e.status);console.error('Portal request failed');return json({error:'Something went wrong. Please try again or contact us.'},502)}
 },async scheduled(controller,env,ctx){ctx.waitUntil((controller.cron==='5,20,35,50 * * * *'?prepAndProofJob(env):job(env)).catch(()=>console.error('Portal scheduled job failed')))}};
+

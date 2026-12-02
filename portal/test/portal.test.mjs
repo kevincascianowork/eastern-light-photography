@@ -9,12 +9,12 @@ const CLIENT='https://clients.longislandphotoco.com',ADMIN='https://admin.longis
 const ADDR='example-client@example.com',OTHER='other@example.com',OWNER='studio@example.com';
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 function fixture(){
- const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql','0005_discount_codes.sql','0006_access_override.sql','0007_gallery_link_cleanup.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
+ const db=new DatabaseSync(':memory:');for(const m of ['0001_portal.sql','0002_admin_pin.sql','0003_gallery_management.sql','0004_preparation_and_proofing.sql','0005_discount_codes.sql','0006_access_override.sql','0007_gallery_link_cleanup.sql','0008_delivery_audit.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));const bucket=new Map();
  const env={DB:{async batch(stmts){db.exec('BEGIN');try{const results=[];for(const st of stmts)results.push(await st.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}},prepare(q){return {bind(...args){const st=db.prepare(q);return {async first(){return st.get(...args)||null},async all(){return {results:st.all(...args)}},async run(){return {meta:{changes:st.run(...args).changes}}}}}}}},GALLERIES:{async get(k){const blob=bucket.get(k);return blob?{size:blob.size,body:blob.stream()}:null},async put(k,b){bucket.set(k,b)},async delete(k){for(const key of Array.isArray(k)?k:[k])bucket.delete(key)},async list({prefix}){const keys=[...bucket.keys()].filter(k=>k.startsWith(prefix));return {objects:keys.slice(0,1000).map(key=>({key})),truncated:keys.length>1000}}},AUTH_LIMIT:{async limit(){return {success:true}}},PORTAL_AUTH_SECRET:'x'.repeat(64),PORTAL_ADMIN_EMAIL:OWNER,PORTAL_TEST_EMAIL:ADDR,PORTAL_TEST_MODE:'yes',RESEND_API_KEY:'mock',PORTAL_DELIVERY_ENABLED:'no'};
  const gid=crypto.randomUUID(),other=crypto.randomUUID(),pid=crypto.randomUUID(),now=Date.now(),file=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(gid,ADDR,'Client','TEST gallery','released',now,now,now+86400000,now);
  db.prepare('INSERT INTO galleries(id,client_email,client_name,title,test,state,created_at,released_at,expires_at,verified_at) VALUES(?,?,?,?,1,?,?,?,?,?)').run(other,OTHER,'Other','TEST other','released',now,now,now+86400000,now);
- db.prepare('INSERT INTO photos VALUES(?,?,?,?,?,?,?,?,?,?)').run(pid,gid,'sample.jpg','original','web',4,4,0x10f02a67,0x10f02a67,now);bucket.set('original',file);bucket.set('web',file);
+ db.prepare('INSERT INTO photos(id,gallery_id,filename,original_key,web_key,original_size,web_size,original_crc,web_crc,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(pid,gid,'sample.jpg','original','web',4,4,0x10f02a67,0x10f02a67,now);bucket.set('original',file);bucket.set('web',file);
  async function session(addr,role){const secret=crypto.randomUUID().replaceAll('-','').repeat(2);db.prepare('INSERT INTO sessions(digest,email,role,expires_at) VALUES(?,?,?,?)').run(await digest(secret),addr,role,Date.now()+86400000);return '__Host-lipc_session='+secret}
  return {db,bucket,env,gid,other,pid,session};
 }
@@ -557,4 +557,29 @@ test('gallery link authenticates using only its owner access code, denies wrong,
   assert.equal((await req(f,CLIENT,'/api/client-access/login',null,'POST',{gallery:f.gid,code})).status,400);
   assert.equal(sent.length,1);
  }finally{globalThis.fetch=prior;f.db.close()}
+});
+
+
+test('delivery evidence distinguishes previews, authenticated downloads, ZIPs, receipt and deletion',async()=>{
+ const f=fixture(),client=await f.session(ADDR,'client'),other=await f.session(OTHER,'client'),admin=await f.session(OWNER,'admin'),root='/api/galleries/'+f.gid,photo=root+'/photos/'+f.pid;
+ try{
+  const count=()=>f.db.prepare('SELECT COUNT(*) AS n FROM delivery_audit').get().n;
+  assert.equal((await req(f,CLIENT,photo+'/web',client)).status,200);assert.equal(count(),0);
+  assert.equal((await req(f,CLIENT,photo+'/original',other)).status,404);assert.equal(count(),0);
+  const r=await req(f,CLIENT,photo+'/original',client);assert.equal(r.status,200);assert.equal((await r.arrayBuffer()).byteLength,4);
+  assert.equal(count(),2);
+  const z=await req(f,CLIENT,root+'/download/original/1',client);assert.equal(z.status,200);await z.arrayBuffer();assert.equal(count(),4);
+  assert.equal((await req(f,CLIENT,root+'/receipt',client,'POST',{confirm:false})).status,400);
+  assert.equal((await req(f,CLIENT,root+'/receipt',client,'POST',{confirm:true})).status,200);
+  assert.equal((await req(f,CLIENT,root+'/receipt',client,'POST',{confirm:true})).status,200);assert.equal(count(),5);
+  const audit='/api/delivery-audit/'+f.gid;
+  assert.equal((await req(f,CLIENT,audit,client)).status,404);assert.equal((await req(f,ADMIN,audit,client)).status,401);
+  const data=await(await req(f,ADMIN,audit+'/export',admin)).json();assert.equal(data.summary.completed_transfers,2);assert.ok(data.summary.receipt_acknowledged);assert.equal(data.integrity,'HMAC verified');
+  assert.equal(data.events.filter(r=>r.event.kind==='download_started').length,2);
+  assert.ok(data.events.every(r=>r.event.client_email===ADDR&&r.event.test===true));
+  assert.throws(()=>f.db.exec('UPDATE delivery_audit SET kind=kind'));assert.throws(()=>f.db.exec('DELETE FROM delivery_audit'));
+  assert.equal((await req(f,ADMIN,root+'/delete',admin,'POST',{confirm:'DELETE',backup_confirmed:true})).status,200);
+  assert.equal(count(),5);assert.equal((await req(f,ADMIN,audit+'/export',admin)).status,200);
+  assert.equal([...f.bucket.keys()].filter(k=>k.startsWith('audit/v1/')).length,5);
+ }finally{f.db.close()}
 });

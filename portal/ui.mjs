@@ -398,7 +398,7 @@ function downloadControls(root,photos){
 }
 async function clientGallery(id){
  setGallery(id);current=id;
- const {gallery:g,details,photos}=await api('/galleries/'+id);
+ const {gallery:g,details,photos,receipt_acknowledged}=await api('/galleries/'+id);
  const head=hero(g.test?'TEST / PRIVATE GALLERY':'CLIENT / PRIVATE GALLERY',g.title,'Welcome, '+g.client_name+'.',[button('All projects',safeNavigate(clientHome),'secondary')]);
  if(['open','submitted'].includes(g.proof_state)&&!g.available){await clientProofGallery(id,head,details);return}
  if(!g.available){
@@ -432,7 +432,7 @@ async function clientGallery(id){
  const gallery=el('section',{},el('div',{class:'toolbar gallery-head'},el('div',{},el('h2',{},'Your photographs'),visible),photos.length?filter:null),photos.length?list:empty('No photographs yet.','This gallery does not contain any images.'),noFavorites);
  refresh();
  clear(head,frame(el('section',{class:'delivery-band'},el('div',{},pill('Available'),el('p',{},'Access through '+day(g.expires_at)),el('p',{class:'muted'},'Download your full-resolution photographs and keep a personal backup.')),downloadControls(root,photos)),
-  clientDetails(details,false),gallery))
+  clientDetails(details,false),el('section',{class:'control-section'},el('h2',{},'Confirm receipt'),el('p',{class:'muted'},receipt_acknowledged?'Receipt acknowledged on '+day(receipt_acknowledged)+'.':'After receiving your photographs, you may confirm receipt. This is optional and does not change your access or payment status. Download activity is recorded for delivery and security verification.'),receipt_acknowledged?null:button('I confirm I received my photographs',async()=>{if(!confirm('Confirm that you have received your photographs?'))return;try{await api('/galleries/'+id+'/receipt','POST',{confirm:true});await clientGallery(id)}catch(e){alert(e.message)}},'secondary')),gallery))
 }
 const bytes=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n+' B'};
 const adminStatus=g=>g.deleting_at?'Deletion pending':g.archived_at?'Archived':g.test_retired?'Retired test':g.state==='revoked'?'Revoked':g.state==='draft'?'Draft':g.expires_at&&g.expires_at<=Date.now()?'Expired':g.access_override==='hold'?'Access on hold':g.state==='ready'?'Awaiting payment':g.available?(g.notified_at?'Delivered':'Released'):'Access on hold';
@@ -474,7 +474,7 @@ async function adminHome(){
  filter.addEventListener('change',render);search.addEventListener('input',render);render();
  const totals=storage||{bytes:galleries.reduce((n,g)=>n+(g.storage_bytes||0),0),photos:galleries.reduce((n,g)=>n+(g.photo_count||0),0),archived:galleries.filter(g=>g.archived_at).length};
  const newButton=button('New gallery',()=>{newGallery.open=true;newGallery.scrollIntoView({block:'start'});load.focus()},'inverse');
- clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('Discount codes',safeNavigate(adminDiscounts),'secondary'),button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
+ clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('Delivery evidence',safeNavigate(adminAuditIndex),'secondary'),button('Discount codes',safeNavigate(adminDiscounts),'secondary'),button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
   frame(stats(stat('Galleries',galleries.length),stat('Stored photos',totals.photos),stat('Gallery storage',bytes(totals.bytes)),stat('Archived',totals.archived)),
    el('p',{class:'storage-note'},'Tracked portal storage includes originals, web-size copies, archives and tests; not the account-wide R2 bill.'),
    delivery_status&&delivery_status!=='configured'?notice(delivery_status==='paused'?'Live delivery is paused. Check the production delivery setting.':'Live delivery requires a Notion token and restricted live Stripe read key. No unpaid gallery will be released.',true):null,
@@ -515,6 +515,15 @@ async function adminProofPanel(id,g,canEdit){
   photos.length?el('details',{class:'disclosure',open:proof.state==='off'?'':null},el('summary',{},photos.length+' watermarked previews'),el('div',{class:'disclosure-body'},list)):empty('No proofs uploaded.','Leave this section unused to deliver final photographs directly.')));
 }
 
+async function adminAuditIndex(){
+ const {galleries}=await api('/delivery-audit');
+ clear(hero('STUDIO / EVIDENCE','Delivery evidence.','Authenticated download records remain available after gallery deletion.',[button('All galleries',safeNavigate(adminHome),'secondary')]),frame(galleries.length?galleries.map(g=>el('section',{class:'control-section'},el('h3',{},g.client_email),el('p',{class:'muted'},'Gallery '+g.gallery_id+' · '+g.events+' events'),button('View evidence',safeNavigate(()=>adminAuditDetail(g.gallery_id)),'secondary'),link('Export evidence','/api/delivery-audit/'+g.gallery_id+'/export','button secondary'))):empty('No delivery events yet.','Evidence begins with new downloads.')));
+}
+async function adminAuditDetail(id){const panel=await auditPanel(id);clear(hero('STUDIO / EVIDENCE','Delivery history.','Server stream completion is not proof of saving a file.',[button('All evidence',safeNavigate(adminAuditIndex),'secondary')]),frame(panel))}
+async function auditPanel(id){
+ const {summary,events}=await api('/delivery-audit/'+id);
+ return el('section',{class:'control-section'},el('h2',{},'Delivery evidence'),stats(stat('Completed transfers',summary.completed_transfers),stat('First transfer',day(summary.first_download)),stat('Latest transfer',day(summary.last_download)),stat('Receipt',day(summary.receipt_acknowledged))),el('p',{class:'muted'},'Server stream completion is not proof of saving a file. Records begin when this feature is deployed.'),link('Export signed evidence (JSON)','/api/delivery-audit/'+id+'/export','button secondary'),...events.slice(-20).reverse().map(e=>el('p',{class:'muted'},e.occurred_at+' · '+(e.outcome||e.kind)+' · '+(e.bytes_streamed===undefined?'':bytes(e.bytes_streamed)))));
+}
 async function adminGallery(id,manageOpen=false){
  setGallery(id);
  const {gallery:g,photos,link:clientLink}=await api('/galleries/'+id),status=notice(),uploadStatus=notice(),manageStatus=notice();
@@ -580,8 +589,10 @@ async function adminGallery(id,manageOpen=false){
   canEdit?el('div',{class:'upload-box'},el('label',{for:'upload'},'Add final edited JPEGs'),el('p',{class:'muted'},'Up to 50 MB per file, 500 photos or 2 GB per gallery. Web-size copies are generated automatically.'),upload,el('div',{class:'actions'},up),progress,uploadStatus):null,
   g.deleting_at?empty('Gallery access locked.','Retry permanent deletion to finish the storage cleanup.'):photos.length?photoList:empty('No photographs yet.',canEdit?'Select final edited JPEGs above to begin.':'This gallery does not contain any images.'));
  let proofPanel=null;try{proofPanel=await adminProofPanel(id,g,canEdit)}catch(e){proofPanel=notice('Proofing unavailable: '+e.message,true)}
- clear(head,frame(summary,el('div',{class:'workspace'},images,el('aside',{class:'side-panel'},delivery,lifecycle)),proofPanel))
+ let audit=null;try{audit=await auditPanel(id)}catch(e){audit=notice('Delivery evidence unavailable: '+e.message,true)}
+ clear(head,frame(summary,el('div',{class:'workspace'},images,el('aside',{class:'side-panel'},delivery,lifecycle)),proofPanel,audit))
 }
 
 (async()=>{try{const s=await api('/session');if(role==='admin')pinAvailable=!!s.pin_available;if(s.signed_in)await home();else login()}catch(e){authPage(el('section',{class:'login'},el('h2',{},'Portal setup.'),notice(e.message,true),button('Try again',()=>location.reload(),'secondary')))}})();
 `;
+
