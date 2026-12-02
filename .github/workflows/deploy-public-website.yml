@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: 3952087913744299196a4ba2c06db327f031096f
+          ref: 8455d6b042785a42dfd8435d9ab1746f44574a3e
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -46,6 +46,7 @@ jobs:
           node --check complimentary.mjs
           grep -Fq 'https://cal.com/easternlightphoto/' complimentary.mjs
           node --check booking-webhook.mjs
+          node --test test/contract-workflow.test.mjs
       - name: Deploy public Worker only
         run: npx --yes wrangler@4 deploy
       - name: Verify live service catalog and booking choices
