@@ -31,7 +31,7 @@ export async function issueComplimentary(request,env){
   }
   const claim=b64(JSON.stringify(grant));
   const signature=hex(await crypto.subtle.sign('HMAC',await key(env),signedData(claim)));
-  const url=new URL('https://cal.com/longislandphotoco/'+eventSlug);
+  const url=new URL('https://cal.com/easternlightphoto/'+eventSlug);
   url.searchParams.set('duration',duration[service]);url.searchParams.set('email',email);url.searchParams.set('booking-authorization',claim+'.'+signature);
   // Cal's webhook metadata is a second transport for the same signed claim.
   url.searchParams.set('metadata[bookingAuthorization]',claim+'.'+signature);
