@@ -1,3 +1,4 @@
+import {signedText,signedHtml} from './mail-signature.mjs';
 // Admin-only provider-backed inbox. No HTML execution or automatic sends.
 const ADDRESSES=new Set(['inquiry','help','kevin','scheduling'].map(a=>a+'@easternlightphoto.com'));
 const normalize=v=>String(v||'').trim().toLowerCase();
@@ -37,9 +38,9 @@ export async function inboxRoute(req,env,path){
   if(!body||body.length>8000||!valid(recipient)||ADDRESSES.has(recipient))stop(400,'Enter a reply to a valid external sender.');
   const subject=safeHeader(m.subject||'(No subject)');if(!subject)stop(400,'Invalid message subject.');
   const messageId=safeHeader(m.message_id);
-  const text=body+'\n\nKevin Catizone-Casciano\nEastern Light Photography\n(631) 672-1217\nhttps://easternlightphoto.com';
+  const text=signedText(body,address(m));
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(match[1]+'\n'+body))),v=>v.toString(16).padStart(2,'0')).join('');
-  const sent=await provider(env,'/emails',{method:'POST',headers:{'Idempotency-Key':'studio-reply-'+digest},body:JSON.stringify({from:'Eastern Light Photography <'+address(m)+'>',to:[recipient],reply_to:address(m),subject:/^re:/i.test(subject)?subject:'Re: '+subject,text,...(messageId?{headers:{'In-Reply-To':messageId,References:messageId}}:{})})});
+  const sent=await provider(env,'/emails',{method:'POST',headers:{'Idempotency-Key':'studio-reply-'+digest},body:JSON.stringify({from:'Eastern Light Photography <'+address(m)+'>',to:[recipient],reply_to:address(m),subject:/^re:/i.test(subject)?subject:'Re: '+subject,text,html:signedHtml(body,address(m)),...(messageId?{headers:{'In-Reply-To':messageId,References:messageId}}:{})})});
   if(!sent.id)stop(502,'Email provider did not return a send reference.');
   return {id:sent.id,status:'accepted'};
  }
@@ -124,7 +125,9 @@ async function sendDraft(env,id,p){
  if(old?.state!=='sending')await saveDraft(env,id,p);
  // An interrupted send retains the same ID; prevent changing its payload before retry.
  const fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(p)))),x=>x.toString(16).padStart(2,'0')).join('');
- const frozen=JSON.stringify({...p,attachments:[],fingerprint});
+ const previous=old?.state==='sending'?JSON.parse(old.payload):null;
+ const signed=previous?previous.signed: {text:signedText(p.text,p.account),html:signedHtml(p.text,p.account)};
+ const frozen=JSON.stringify({...p,attachments:[],fingerprint,...(signed?{signed}:{})});
  if(old?.state==='sending'&&JSON.parse(old.payload).fingerprint!==fingerprint)stop(409,'Retry the original unchanged message; check Resend before editing.');
  const claim=await dbRun(env,"UPDATE studio_mail_drafts SET state='sending',payload=?,updated_at=CASE WHEN state='draft' THEN ? ELSE updated_at END WHERE id=? AND (state='draft' OR (state='sending' AND payload=?))",frozen,Date.now(),id,frozen);
  if(!claim.meta.changes)stop(409,'Message already sent.');
@@ -133,7 +136,7 @@ async function sendDraft(env,id,p){
   const m=await message(env,p.reply.direction,p.reply.id,p.account);
   const ref=safeHeader(m.message_id);if(ref)headers={'In-Reply-To':ref,References:ref};
  }
- const result=await provider(env,'/emails',{method:'POST',headers:{'Idempotency-Key':'studio-compose-'+id},body:JSON.stringify({from:'Eastern Light Photography <'+p.account+'>',to:p.to,cc:p.cc,bcc:p.bcc,reply_to:p.account,subject:p.subject,text:p.text,...(p.attachments.length?{attachments:p.attachments}:{}),...(Object.keys(headers).length?{headers}:{})})});
+ const result=await provider(env,'/emails',{method:'POST',headers:{'Idempotency-Key':'studio-compose-'+id},body:JSON.stringify({from:'Eastern Light Photography <'+p.account+'>',to:p.to,cc:p.cc,bcc:p.bcc,reply_to:p.account,subject:p.subject,text:signed?.text??p.text,...(signed?{html:signed.html}:{}),...(p.attachments.length?{attachments:p.attachments}:{}),...(Object.keys(headers).length?{headers}:{})})});
  if(!result.id)stop(502,'Provider did not return a send reference.');
  await dbRun(env,"UPDATE studio_mail_drafts SET state='sent',provider_id=? WHERE id=?",result.id,id);
  return {id:result.id,status:'accepted'};
