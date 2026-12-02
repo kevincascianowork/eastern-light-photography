@@ -47,7 +47,35 @@ async function saveInquiry(request,env,ctx){
     return respond({ok:true});
   }catch(error){console.error('Inquiry request failed:',error?.name);return respond({ok:false,code:'INQUIRY_SAVE_FAILED'},502);}
 }
-export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/booking-discount'||path==='/api/booking-discount/')return issueBookingDiscount(request,env);if(path==='/api/complimentary-code'||path==='/api/complimentary-code/')return issueComplimentary(request,env);if(path==='/api/stripe-balance-webhook'||path==='/api/stripe-balance-webhook/')return stripeBalanceWebhook(request,env);if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){const now=controller.scheduledTime;const tasks=new Date(now).getUTCMinutes()%15===0?[sendDueReminders(env,now),syncBalanceInvoices(env,now),...(new Date(now).getUTCMinutes()===0?[auditBalanceInvoices(env,now)]:[])]:[syncContracts(env,now,true)];ctx.waitUntil(Promise.allSettled(tasks).then(results=>{if(results.some(r=>r.status==='rejected'))console.error('Scheduled job failed');}));}};
+
+const OUTBOUND_SOURCE='42a985ec-6c41-8127-91ad-000b963ea27c';
+function optOutPage(title,body,status=200){
+  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+title+' | Long Island Photo Co.</title><body style="margin:0;background:#f5f3ed;color:#20231f;font:16px/1.6 Arial,sans-serif"><main style="max-width:560px;margin:60px auto;padding:28px"><p style="letter-spacing:2px;font-size:12px">LONG ISLAND PHOTO CO.</p><h1 style="font:normal 34px Georgia,serif">'+title+'</h1>'+body+'</main></body></html>',{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+}
+async function marketingUnsubscribe(request,env){
+  const u=new URL(request.url),token=(u.searchParams.get('t')||'').toLowerCase();
+  const fail=()=>optOutPage('Unable to update preferences','<p>Please reply <strong>unsubscribe</strong> to the original marketing email. We will honor your request.</p>',503);
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(token))return optOutPage('Invalid unsubscribe link','<p>Reply <strong>unsubscribe</strong> to the original marketing email.</p>',400);
+  const deliberate=request.method==='GET'&&request.headers.get('Sec-Fetch-User')==='?1'&&request.headers.get('Sec-Fetch-Mode')==='navigate'&&request.headers.get('Sec-Fetch-Dest')==='document';
+  if(request.method==='GET'&&!deliberate)return optOutPage('Unsubscribe from marketing','<p>Stop all marketing emails from Long Island Photo Co.</p><form method="post" action="/api/marketing-unsubscribe?t='+token+'"><button style="border:0;background:#20231f;color:#fff;padding:15px 24px;font:inherit;cursor:pointer" type="submit">Unsubscribe</button></form>');
+  if(request.method!=='POST'&&!deliberate)return new Response(null,{status:405,headers:{Allow:'GET, POST'}});
+  if(request.method==='POST'&&request.headers.get('Origin')!==u.origin)return optOutPage('Unsubscribe from marketing','<p>Open your original link and select Unsubscribe.</p>',403);
+  if(!env.NOTION_TOKEN)return fail();
+  try{
+    const headers={Authorization:'Bearer '+env.NOTION_TOKEN,'Notion-Version':'2025-09-03','Content-Type':'application/json'};
+    const url='https://api.notion.com/v1/pages/'+token;
+    const get=await fetch(url,{headers,signal:AbortSignal.timeout(10000)});
+    if(!get.ok)return fail();
+    const page=await get.json();
+    if(page.archived||page.in_trash||page.parent?.data_source_id!==OUTBOUND_SOURCE||!page.properties?.Email?.email)return optOutPage('Invalid unsubscribe link','<p>Reply <strong>unsubscribe</strong> to the original marketing email.</p>',400);
+    const date=page.properties['Opt-out date']?.date?.start||new Date().toISOString();
+    const patch=await fetch(url,{method:'PATCH',headers,body:JSON.stringify({properties:{Status:{select:{name:'Closed'}},'Follow-up':{date:null},'Opt-out date':{date:{start:date}},'Reply outcome':{rich_text:richText('Opted out — permanently suppress marketing (unsubscribe button)')}}}),signal:AbortSignal.timeout(10000)});
+    if(!patch.ok)return fail();
+    return optOutPage('You’re unsubscribed.','<p>You will no longer receive marketing emails from Long Island Photo Co. Booking, contract and gallery communications are unaffected.</p>');
+  }catch{return fail();}
+}
+
+export default {async fetch(request,env,ctx){const path=new URL(request.url).pathname;if(path==='/api/marketing-unsubscribe'||path==='/api/marketing-unsubscribe/')return marketingUnsubscribe(request,env);if(path==='/api/booking-discount'||path==='/api/booking-discount/')return issueBookingDiscount(request,env);if(path==='/api/complimentary-code'||path==='/api/complimentary-code/')return issueComplimentary(request,env);if(path==='/api/stripe-balance-webhook'||path==='/api/stripe-balance-webhook/')return stripeBalanceWebhook(request,env);if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){const now=controller.scheduledTime;const tasks=new Date(now).getUTCMinutes()%15===0?[sendDueReminders(env,now),syncBalanceInvoices(env,now),...(new Date(now).getUTCMinutes()===0?[auditBalanceInvoices(env,now)]:[])]:[syncContracts(env,now,true)];ctx.waitUntil(Promise.allSettled(tasks).then(results=>{if(results.some(r=>r.status==='rejected'))console.error('Scheduled job failed');}));}};
 
 export {ComplimentaryAuthorizations} from './complimentary.mjs';
 
