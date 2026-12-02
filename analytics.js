@@ -1,6 +1,6 @@
 /* Consent-based measurement; never forward contact or inquiry data. */
 (() => {
-const ID="G-B14W60Q699", KEY="lipc.analytics.v1";
+const ID="G-DYSLK6GV0Z", KEY="lipc.analytics.v1";
 let active=false;
 const path=location.origin+location.pathname;
 const ref=(()=>{try{const u=new URL(document.referrer);return u.origin+u.pathname;}catch{return "";}})();
