@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: 52eb96888d03eca86d78540b464790a740bbcae1
+          ref: aa808ef881eccac020d855b9aa479d91c13a3642
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -46,7 +46,7 @@ jobs:
           node --check complimentary.mjs
           grep -Fq 'https://cal.com/easternlightphoto/' complimentary.mjs
           node --check booking-webhook.mjs
-          node --test test/contract-workflow.test.mjs
+          node --test test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs
       - name: Verify legacy redirect isolation
         run: |
           node --input-type=module <<'JS'
