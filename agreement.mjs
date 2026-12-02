@@ -15,10 +15,10 @@ const clauses=[
  ['Electronic signatures','By signing electronically, both parties intend to sign this agreement and consent to electronic records. Each party receives a copy of the signed agreement.']
 ];
 export async function agreementPDF(d,{photographer,testMode,withFields=false}){
- const pdf=await PDFDocument.create();pdf.setTitle('Photography Services Agreement | Long Island Photo Co.');pdf.setAuthor('Long Island Photo Co.');pdf.setSubject('Finalized project terms and photography agreement');
+ const pdf=await PDFDocument.create();pdf.setTitle('Photography Services Agreement | Eastern Light Photography');pdf.setAuthor('Eastern Light Photography');pdf.setSubject('Finalized project terms and photography agreement');
  const normal=await pdf.embedFont(StandardFonts.Helvetica),bold=await pdf.embedFont(StandardFonts.HelveticaBold),serif=await pdf.embedFont(StandardFonts.TimesRoman);
  const W=612,H=792,M=54,WIDTH=W-2*M;let page,y;
- function newPage(){page=pdf.addPage([W,H]);y=H-53;page.drawText('LONG ISLAND PHOTO CO.',{x:M,y,size:11,font:bold,color:ink});page.drawText(testMode?'DRAFT FOR REVIEW / TEST ONLY':'PHOTOGRAPHY AGREEMENT',{x:M,y:y-15,size:8,font:normal,color:muted});page.drawLine({start:{x:M,y:y-25},end:{x:W-M,y:y-25},thickness:.6,color:rule});y-=46;}
+ function newPage(){page=pdf.addPage([W,H]);y=H-53;page.drawText('EASTERN LIGHT PHOTOGRAPHY',{x:M,y,size:11,font:bold,color:ink});page.drawText(testMode?'DRAFT FOR REVIEW / TEST ONLY':'PHOTOGRAPHY AGREEMENT',{x:M,y:y-15,size:8,font:normal,color:muted});page.drawLine({start:{x:M,y:y-25},end:{x:W-M,y:y-25},thickness:.6,color:rule});y-=46;}
  function keep(height){if(y-height<54)newPage();}
  function wrap(value,font,size){const lines=[];for(const para of clean(value).split('\n')){if(!para){lines.push('');continue;}let line='';for(const word of para.split(/ +/)){let trial=line?line+' '+word:word;if(font.widthOfTextAtSize(trial,size)<=WIDTH){line=trial;continue;}if(line)lines.push(line);line='';for(const ch of word){if(font.widthOfTextAtSize(line+ch,size)>WIDTH){lines.push(line);line='';}line+=ch;}}lines.push(line);}return lines;}
  function para(value,font=normal,size=10.5,leading=14){for(const line of wrap(value,font,size)){keep(leading);if(line)page.drawText(line,{x:M,y,size,font,color:ink});y-=leading;}y-=7;}
@@ -40,6 +40,6 @@ export async function agreementPDF(d,{photographer,testMode,withFields=false}){
   const pageNumber=pdf.getPageCount();
   signatureFields=[[{api_id:'ClientSignature',type:'signature',recipient_id:'1',page:pageNumber,required:true,x:M,y:clientY,width:250,height:40},{api_id:'PhotographerSignature',type:'signature',recipient_id:'2',page:pageNumber,required:true,x:M,y:photographerY,width:250,height:40}]];
  }
- const pages=pdf.getPages();pages.forEach((p,i)=>{p.drawLine({start:{x:M,y:39},end:{x:W-M,y:39},thickness:.6,color:rule});p.drawText('LONG ISLAND PHOTO CO.  |  '+AGREEMENT_VERSION,{x:M,y:25,size:8,font:normal,color:muted});let label='Page '+(i+1)+' of '+pages.length;p.drawText(label,{x:W-M-normal.widthOfTextAtSize(label,8),y:25,size:8,font:normal,color:muted});});
+ const pages=pdf.getPages();pages.forEach((p,i)=>{p.drawLine({start:{x:M,y:39},end:{x:W-M,y:39},thickness:.6,color:rule});p.drawText('EASTERN LIGHT PHOTOGRAPHY  |  '+AGREEMENT_VERSION,{x:M,y:25,size:8,font:normal,color:muted});let label='Page '+(i+1)+' of '+pages.length;p.drawText(label,{x:W-M-normal.widthOfTextAtSize(label,8),y:25,size:8,font:normal,color:muted});});
  const pdfBase64=await pdf.saveAsBase64({dataUri:false});return withFields?{pdfBase64,fields:signatureFields}:pdfBase64;
 }
