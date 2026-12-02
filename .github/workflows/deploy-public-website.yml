@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: 7787acba2da61798e75f37223ef6c6783a2d8e80
+          ref: 567fd169667786d41f1afd204b2380c7555fbe3c
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -46,7 +46,7 @@ jobs:
           node --check complimentary.mjs
           grep -Fq 'https://cal.com/easternlightphoto/' complimentary.mjs
           node --check booking-webhook.mjs
-          for file in worker.mjs booking-webhook.mjs; do
+          for file in worker.mjs booking-webhook.mjs inquiry-notifications.mjs; do
             grep -Fq '#262a30' "$file"
             grep -Fq '#f7f3eb' "$file"
             grep -Fq '#b89a65' "$file"
