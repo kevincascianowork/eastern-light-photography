@@ -14,17 +14,25 @@ function activate(){
  gtag("config",ID,{page_location:path,page_referrer:ref,allow_google_signals:false,allow_ad_personalization_signals:false});
  const script=document.createElement("script");script.async=true;script.src="https://www.googletagmanager.com/gtag/js?id="+ID;document.head.appendChild(script);
 }
-window.lipcTrack=(name,params={})=>{if(active&&typeof window.gtag==="function")window.gtag("event",name,params)};
-const allowed=new Set(["headshots","personal-branding","residential-listing","larger-residential","event-coverage","commercial-half-day","consultation"]);
+const allowed=new Set(["headshots","personal-branding","commercial-half-day","consultation"]);
+const events=new Set(["booking_click","booking_calendar_open","booking_submitted","generate_lead","inquiry_form_open"]);
+window.lipcTrack=(name,params={})=>{
+ if(!active||typeof window.gtag!=="function"||!events.has(name))return;
+ const safe={page_location:path,page_referrer:ref};
+ if(allowed.has(params.session_type))safe.session_type=params.session_type;
+ window.gtag("event",name,safe);
+};
 document.addEventListener("click",e=>{
  const a=e.target.closest?.("a[href]");if(!a)return;
  const u=new URL(a.href,location.origin);
  if(u.origin===location.origin&&u.pathname==="/booking/"){
   const session=u.searchParams.get("session");
   window.lipcTrack("booking_click",allowed.has(session)?{session_type:session}:{});
- }else if(u.hostname==="cal.com"&&u.pathname.startsWith("/longislandphotoco/")){
+ }else if(u.hostname==="cal.com"&&u.pathname.startsWith("/easternlightphoto/")){
   const session=u.pathname.split("/")[2];
   window.lipcTrack("booking_calendar_open",allowed.has(session)?{session_type:session}:{});
+ }else if(u.hostname==="motionoftheotion.notion.site" && u.pathname.includes("426985ec6c4181649a2fe4724df2f705")){
+  window.lipcTrack("inquiry_form_open");
  }
 });
 const panel=document.createElement("section");panel.className="analytics-consent";panel.hidden=true;panel.setAttribute("aria-label","Analytics preferences");
