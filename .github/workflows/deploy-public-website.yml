@@ -1,0 +1,62 @@
+name: Deploy current Eastern Light public website
+on:
+  push:
+    branches: [rebrand-cloudflare-audit]
+    paths: ['.github/workflows/deploy-public-website.yml']
+permissions:
+  contents: read
+concurrency:
+  group: eastern-light-public-deployment
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Verify public Worker domain and account
+        run: |
+          set -euo pipefail
+          z=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" 'https://api.cloudflare.com/client/v4/zones?name=easternlightphoto.com')
+          account=$(jq -er '.result|select(length==1)|.[0]|select(.status=="active")|.account.id' <<< "$z")
+          echo "::add-mask::$account"
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$account/workers/domains" | jq -e '.result|any(.hostname=="easternlightphoto.com" and .service=="longislandphotoco")'
+          echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: e3cfb28b77bf743d845c975a9bb30ea6f0ac7fc1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and check retired public offerings
+        run: |
+          set -euo pipefail
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run build
+          test ! -e dist/events/index.html
+          test ! -e dist/architecture/index.html
+          ! grep -q 'data-session="event-coverage"' dist/booking/index.html
+          ! grep -q 'data-session="residential-listing"' dist/booking/index.html
+          ! grep -q 'data-session="larger-residential"' dist/booking/index.html
+          ! grep -q 'href="/events/"' dist/index.html
+          ! grep -q 'href="/architecture/"' dist/index.html
+          node --check worker.mjs
+          node --check complimentary.mjs
+          node --check booking-webhook.mjs
+      - name: Deploy public Worker only
+        run: npx --yes wrangler@4 deploy
+      - name: Verify live service catalog and booking choices
+        run: |
+          set -euo pipefail
+          curl --retry 5 --retry-all-errors --retry-delay 5 --max-time 20 -fsS https://easternlightphoto.com/ -o /tmp/home.html
+          curl --retry 5 --retry-all-errors --retry-delay 5 --max-time 20 -fsS https://easternlightphoto.com/booking/ -o /tmp/book.html
+          grep -q 'Portraits &amp; Headshots' /tmp/home.html
+          grep -q 'Commercial Photography' /tmp/home.html
+          ! grep -q 'href="/events/"' /tmp/home.html
+          ! grep -q 'href="/architecture/"' /tmp/home.html
+          ! grep -Eq 'data-session="(event-coverage|residential-listing|larger-residential)"' /tmp/book.html
+          grep -q 'data-session="headshots"' /tmp/book.html
+          grep -q 'data-session="commercial-half-day"' /tmp/book.html
+          echo 'Retired services removed from production homepage and booking page.'
