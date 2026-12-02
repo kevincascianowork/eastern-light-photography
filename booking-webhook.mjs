@@ -149,7 +149,7 @@ export async function issueBookingDiscount(req,env){
   if(!record||record.kind==='percent'&&record.value>=10000)return json({ok:false,message:'That code is not available for this session.'},400);
   const claim=btoa(JSON.stringify({code,email,key,until:Date.now()+7*86400000}));
   const sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',await promoKey(env),promoData(claim))),x=>x.toString(16).padStart(2,'0')).join('');
-  const url=new URL('https://cal.com/longislandphotoco/'+key);url.searchParams.set('email',email);url.searchParams.set('metadata[discountAuthorization]',claim+'.'+sig);
+  const url=new URL('https://cal.com/easternlightphoto/'+key);url.searchParams.set('email',email);url.searchParams.set('metadata[discountAuthorization]',claim+'.'+sig);
   return json({ok:true,url:url.href,partial:true,message:'Code validated. Your booking deposit remains unchanged; the studio confirms the discount against your agreed total.'});
  }catch{return json({ok:false,message:'Unable to validate the discount right now.'},502)}
 }

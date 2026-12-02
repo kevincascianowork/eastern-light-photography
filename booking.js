@@ -5,10 +5,10 @@ const slug=Object.hasOwn(sessions,requested)?requested:"headshots";
 const session=sessions[slug];
 document.getElementById("session-title").textContent=session.title;
 document.getElementById("session-meta").textContent=session.duration+" · "+session.price;
-document.getElementById("cal-fallback").href="https://cal.com/longislandphotoco/"+slug;
+document.getElementById("cal-fallback").href="https://cal.com/easternlightphoto/"+slug;
 document.querySelector('[data-session="'+slug+'"]').setAttribute("aria-current","true");
 Cal("init","booking",{origin:"https://app.cal.com"});
-Cal.ns.booking("inline",{elementOrSelector:"#cal-inline",calLink:"longislandphotoco/"+slug,config:{layout:"month_view",theme:"light",useSlotsViewOnSmallScreen:"true"}});
+Cal.ns.booking("inline",{elementOrSelector:"#cal-inline",calLink:"easternlightphoto/"+slug,config:{layout:"month_view",theme:"light",useSlotsViewOnSmallScreen:"true"}});
 Cal.ns.booking("ui",{theme:"light",layout:"month_view",hideEventTypeDetails:true,cssVarsPerTheme:{light:{"cal-brand":"#20231f"}}});
 
 const compForm=document.getElementById('complimentary-form'),compStatus=document.getElementById('complimentary-status');
@@ -19,4 +19,4 @@ compForm.addEventListener('submit',async e=>{
  catch(err){compStatus.textContent=err.message||'Unable to check the code.';btn.disabled=false;}
 });
 
-const returningForm=document.getElementById('returning-client-form');returningForm?.addEventListener('submit',e=>{e.preventDefault();const d=new FormData(returningForm),url=new URL('https://cal.com/longislandphotoco/'+slug);url.searchParams.set('name',String(d.get('name')).trim());url.searchParams.set('email',String(d.get('email')).trim());url.searchParams.set('attendeePhoneNumber',String(d.get('phone')).trim());location.assign(url.href)});
+const returningForm=document.getElementById('returning-client-form');returningForm?.addEventListener('submit',e=>{e.preventDefault();const d=new FormData(returningForm),url=new URL('https://cal.com/easternlightphoto/'+slug);url.searchParams.set('name',String(d.get('name')).trim());url.searchParams.set('email',String(d.get('email')).trim());url.searchParams.set('attendeePhoneNumber',String(d.get('phone')).trim());location.assign(url.href)});
