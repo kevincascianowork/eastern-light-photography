@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: e3cfb28b77bf743d845c975a9bb30ea6f0ac7fc1
+          ref: 3952087913744299196a4ba2c06db327f031096f
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -44,6 +44,7 @@ jobs:
           ! grep -q 'href="/architecture/"' dist/index.html
           node --check worker.mjs
           node --check complimentary.mjs
+          grep -Fq 'https://cal.com/easternlightphoto/' complimentary.mjs
           node --check booking-webhook.mjs
       - name: Deploy public Worker only
         run: npx --yes wrangler@4 deploy
