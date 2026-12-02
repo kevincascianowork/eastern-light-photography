@@ -1,7 +1,7 @@
 import {issueComplimentary} from './complimentary.mjs';
 import {bookingWebhook,sendDueReminders,syncContracts,issueBookingDiscount,trySyncInquiryClient,inquiryDisposition} from './booking-webhook.mjs';
 import {stripeBalanceWebhook,syncBalanceInvoices,auditBalanceInvoices} from './billing.mjs';
-const SERVICES=new Set(['Portraits & Headshots','Commercial Photography','Events','Architecture & Real Estate','Film & Creative Production','Other']);
+const SERVICES=new Set(['Portraits & Headshots','Commercial Photography','Film & Creative Production','Other']);
 const respond=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
 const richText=value=>Array.from(value.matchAll(/[\s\S]{1,1000}/gu),m=>({text:{content:m[0]}}));
 

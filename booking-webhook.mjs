@@ -144,7 +144,7 @@ export async function issueBookingDiscount(req,env){
  try{
   const raw=await req.text();if(raw.length>2048)return json({ok:false},413);
   const d=JSON.parse(raw),code=String(d.code||'').trim().toUpperCase(),email=String(d.email||'').trim().toLowerCase(),key=d.session;
-  if(!Object.hasOwn(STANDARD_DRAFTS,key)||!validEmail(email)||!/^[A-Z0-9][A-Z0-9-]{2,31}$/.test(code))return json({ok:false,message:'Invalid discount request.'},400);
+  if(!['headshots','personal-branding','commercial-half-day'].includes(key)||!Object.hasOwn(STANDARD_DRAFTS,key)||!validEmail(email)||!/^[A-Z0-9][A-Z0-9-]{2,31}$/.test(code))return json({ok:false,message:'Invalid discount request.'},400);
   const record=await env.DISCOUNT_DB.prepare("SELECT c.* FROM discount_codes c WHERE code=? AND active=1 AND (service IS NULL OR service=?) AND (expires_on IS NULL OR expires_on>=?) AND (max_uses=0 OR (SELECT COUNT(*) FROM discount_redemptions r WHERE r.code=c.code AND r.state!='void')<c.max_uses) AND NOT EXISTS(SELECT 1 FROM discount_redemptions r WHERE r.code=c.code AND r.client_email=? AND r.state!='void')").bind(code,types[key][1],promoDay(),email).first();
   if(!record||record.kind==='percent'&&record.value>=10000)return json({ok:false,message:'That code is not available for this session.'},400);
   const claim=btoa(JSON.stringify({code,email,key,until:Date.now()+7*86400000}));

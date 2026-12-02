@@ -23,7 +23,7 @@ export async function issueComplimentary(request,env){
  try{
   const raw=await request.text();if(raw.length>2048)return json({ok:false},413);
   const d=JSON.parse(raw),code=String(d.code||'').trim().toUpperCase(),email=String(d.email||'').trim().toLowerCase(),service=d.session;
-  if(!Object.hasOwn(duration,service)||!validEmail(email)||!await matchCode(code))return json({ok:false,message:'That code is not available for this session. Check your code or contact the studio.'},400);
+  if(!['headshots','personal-branding','commercial-half-day'].includes(service)||!Object.hasOwn(duration,service)||!validEmail(email)||!await matchCode(code))return json({ok:false,message:'That code is not available for this session. Check your code or contact the studio.'},400);
   const grant={code,service,email,issued:Date.now(),until:Date.now()+7*86400000,nonce:crypto.randomUUID()};
   if(env.COMPLIMENTARY_AUTHORIZATIONS){
    const saved=await ledger(env,email,duration[service],'issue',grant);
