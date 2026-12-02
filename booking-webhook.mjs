@@ -201,19 +201,31 @@ export async function bookingWebhook(request,env){
  const stamp=new Date(event.createdAt||Date.now());if(!Number.isFinite(stamp.getTime()))return json({ok:false,code:'INVALID_DATE'},400);
  const prev=current?.properties?.['Booking updated']?.date?.start;
  const paid=kind==='BOOKING_PAID';
+ const pendingComp=Boolean(current&&getText(current.properties['Discount status'])==='Pending'&&getText(current.properties['Session type'])==='Complimentary photography session'&&!getText(current.properties['Complimentary booking authorization'])&&!getText(current.properties['Contract document ID']));
  if(paid&&p.status!=='ACCEPTED')return json({ok:true,ignored:true});
- if(!paid&&prev&&new Date(prev)>=stamp)return json({ok:true,ignored:true});
+ if(!paid&&prev&&new Date(prev)>=stamp&&!pendingComp)return json({ok:true,ignored:true});
  const canceled=kind==='BOOKING_CANCELLED',a=p.attendees?.[0]||{},slug=String(p.type||p.eventType?.slug||'');
  let key=types[slug]?slug:Object.keys(types).find(k=>types[k][0].toLowerCase()===slug.toLowerCase());
  const comp=complimentaryEvent(p)||Boolean(current&&isComplimentary(current.properties));
  let claim=null;
  if(comp){
   if(paid)return json({ok:true,ignored:true});
-  if(current&&!isComplimentary(current.properties))return json({ok:false,code:'BOOKING_IDENTITY_MISMATCH'},409);
+  if(current&&!isComplimentary(current.properties)&&!pendingComp)return json({ok:false,code:'BOOKING_IDENTITY_MISMATCH'},409);
   if(!canceled&&p.status!=='ACCEPTED')return json({ok:true,ignored:true});
-  if(!canceled&&!current){
+  if(!canceled&&(!current||pendingComp)){
+   if(pendingComp&&(String(a.email||'').toLowerCase()!==String(current.properties['Client email']?.email||'').toLowerCase()||Date.parse(p.endTime)-Date.parse(p.startTime)!==Date.parse(current.properties['Shoot date']?.date?.end)-Date.parse(current.properties['Shoot date']?.date?.start)))return json({ok:false,code:'BOOKING_IDENTITY_MISMATCH'},409);
    claim=await resolveComplimentary(p,env);
-   if(!claim){console.warn('Complimentary booking requires valid authorization',JSON.stringify({ledgerConfigured:Boolean(env.COMPLIMENTARY_AUTHORIZATIONS),hasResponses:Boolean(p.responses),hasMetadata:Boolean(p.metadata)}));return json({ok:false,code:'COMPLIMENTARY_AUTHORIZATION_REQUIRED'},400);}
+   if(!claim){
+    console.warn('Complimentary booking requires valid authorization',JSON.stringify({ledgerConfigured:Boolean(env.COMPLIMENTARY_AUTHORIZATIONS),hasResponses:Boolean(p.responses),hasMetadata:Boolean(p.metadata)}));
+    const start=new Date(p.startTime),end=new Date(p.endTime);
+    if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start||!validEmail(a.email))return json({ok:false,code:'INVALID_BOOKING'},400);
+    if(!current){
+     const props={Project:{title:rt('Complimentary photography session — '+(a.name||'Client')).rich_text},'Booking UID':rt(uid),'Booking status':sel('Confirmed'),'Booking updated':date(stamp.toISOString()),'Shoot date':{date:{start:start.toISOString(),end:end.toISOString()}},'Client email':{email:a.email},'Client name':rt(a.name||'Client'),'Session type':rt('Complimentary photography session'),Stage:sel('Booked'),'Contract status':sel('Not sent'),'Approved for contract distribution':{checkbox:false},'Payment status':sel('Not requested'),'Total received':{number:0},'Discount status':rt('Pending'),'Contract automation note':rt('APPROVAL: Confirmed complimentary booking; authorization could not be validated. Review waiver and contract terms before approval.')};
+     const phone=bookingPhone(p);if(phone)props['Client phone']={phone_number:phone};
+     await notion(env,'pages','POST',{parent:{type:'data_source_id',data_source_id:DS},properties:props});
+    }else if(!prev||stamp>new Date(prev)){await notion(env,'pages/'+current.id,'PATCH',{properties:{'Booking updated':date(stamp.toISOString()),'Booking status':sel(kind==='BOOKING_RESCHEDULED'?'Rescheduled':'Confirmed'),'Shoot date':{date:{start:start.toISOString(),end:end.toISOString()}}}});}
+    return json({ok:true,reviewRequired:true,code:'COMPLIMENTARY_AUTHORIZATION_REQUIRED'});
+   }
    key=claim.service;
   }else if(current&&!canceled){
    key=Object.keys(types).find(k=>types[k][0]===getText(current.properties['Session type']));
@@ -251,7 +263,7 @@ export async function bookingWebhook(request,env){
  if(!current||current.properties?.['Shoot date']?.date?.start!==start.toISOString())Object.assign(props,{'24h reminder sent':{date:null},'2h reminder sent':{date:null}});
  if(!current){Object.assign(props,standardContractDraft(key,p,comp));props.Project={title:rt(label+' — '+(a.name||'Client')).rich_text};props.Stage=sel('Booked');props['Contract status']=sel('Not sent');if(rate){props.Quote={number:rate[0]};props.Deposit={number:rate[1]};if(!paid){props['Payment status']=sel(rate[1]?'Deposit pending':'Not requested');props['Total received']={number:0};}}}
  if(comp){
- if(!current){Object.assign(props,{'Price before discount':{number:rate[0]},'Discount amount':{number:rate[0]},'Discount code':rt(claim.code),'Discount status':rt('Applied'),'Discount terms':rt('100% off agreed project total'),'Final project price':{number:0},Deposit:{number:0},'Total received':{number:0},'Payment status':sel('Not requested'),'Complimentary approved on':date(stamp.toISOString())});}
+ if(!current||pendingComp){if(pendingComp){props.Project={title:rt(label+' — '+(a.name||'Client')).rich_text};props.Quote={number:rate[0]};}Object.assign(props,{'Price before discount':{number:rate[0]},'Discount amount':{number:rate[0]},'Discount code':rt(claim.code),'Discount status':rt('Applied'),'Discount terms':rt('100% off agreed project total'),'Final project price':{number:0},Deposit:{number:0},'Total received':{number:0},'Payment status':sel('Not requested'),'Complimentary approved on':date(stamp.toISOString())});}
  props['Complimentary booking authorization']=rt('cal-comp-v1:'+uid);
  }
  }else{
