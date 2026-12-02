@@ -1,0 +1,53 @@
+name: Configure Eastern Light sender DNS
+on:
+  push:
+    branches: [rebrand-cloudflare-audit]
+    paths: ['.github/workflows/eastern-light-email-dns.yml']
+permissions:
+  contents: read
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Add only missing verified Resend records
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CF_TOKEN"
+          api() {
+            local method="$1" path="$2" body="${3:-}" output code
+            output=$(mktemp)
+            if [[ -n "$body" ]]; then
+              code=$(curl -sS -o "$output" -w "%{http_code}" -X "$method" -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' -d "$body" "https://api.cloudflare.com/client/v4/$path")
+            else
+              code=$(curl -sS -o "$output" -w "%{http_code}" -X "$method" -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/$path")
+            fi
+            if [[ "$code" != 200 || $(jq -r .success "$output") != true ]]; then
+              echo "Cloudflare HTTP $code" >&2
+              jq -r '.errors[]? | "Cloudflare error \(.code): \(.message)"' "$output" >&2
+              rm -f "$output"; return 1
+            fi
+            cat "$output"; rm -f "$output"
+          }
+          zone=$(api GET 'zones?name=easternlightphoto.com' | jq -er '.result|select(length==1)|.[0]|select(.status=="active")|.id')
+          echo "::add-mask::$zone"
+          ensure() {
+            local type="$1" name="$2" content="$3" existing n payload
+            existing=$(api GET "zones/$zone/dns_records?name=$name")
+            n=$(jq -r '.result|length' <<< "$existing")
+            if [[ "$n" != 0 ]]; then
+              jq -e --arg type "$type" --arg content "$content" '.result|any(.type==$type and (.content|gsub("^\\"|\\"$";""))==$content)' <<< "$existing" >/dev/null || { echo "Conflicting records at $name; stopping without replacing"; exit 1; }
+              echo "Already present: $name"; return
+            fi
+            payload=$(jq -nc --arg type "$type" --arg name "$name" --arg content "$content" '{type:$type,name:$name,content:$content,ttl:1,proxied:false}')
+            api POST "zones/$zone/dns_records" "$payload" >/dev/null
+            echo "Added $type $name"
+          }
+          ensure TXT resend._domainkey.easternlightphoto.com 'p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDNnCgGdg3dUfQ8pteV7QZPHecSUGHqM5v0KuvgUgc2L81BPdDtJRBgL6ROOxQJWHsvns4LmfwHXybf2ybcLOaujN8k7fhReLsZEqOXZqS20w1NmxNfksc+fPryCD2oEBvhJ+DlWFRcRiml/Mz63MKKsFCvgpSp6IdQJJQMozyLCQIDAQAB'
+          ensure CNAME rsend.easternlightphoto.com rsend.forge.rmta.net
+          ensure CNAME send.easternlightphoto.com send.forge.rmta.net
+          ensure TXT _dmarc.easternlightphoto.com 'v=DMARC1; p=none;'
+          echo 'DNS records configured; verify in Resend before changing sender.'
