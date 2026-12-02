@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: c9d8a466e2024db363cfef36ee0bb6621fd09922
+          ref: 752b743ed6497eb458155b72acb1ab18335ce834
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -54,6 +54,22 @@ jobs:
             ! grep -Eqi '#(e3e1d4|22241f|f1efe5|696c5e)' "$file"
           done
           node --test test/contract-approval-trigger.test.mjs contract-approval.test.mjs test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs test/inquiry-validation.test.mjs
+      - name: Verify rendered agreement business contact
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import {agreementPDF} from './agreement.mjs';
+          import {writeFileSync} from 'node:fs';
+          const start=new Date().toISOString(),end=new Date(Date.now()+3600000).toISOString();
+          const terms={location:'QA only',scope:'QA only',deliverables:'QA only',delivery_timeframe:'QA only',usage_license:'QA only',license_restrictions:'QA only',special_agreements:'QA only'};
+          const {pdfBase64,fields}=await agreementPDF({name:'QA Client',email:'qa-client@example.invalid',service:'QA Session',uid:'qa',start,end,quote:0,deposit:0,received:0,terms},{photographer:'Kevin Catizone-Casciano',testMode:true,withFields:true});
+          if(fields.flat().length!==2)throw Error('Missing signature fields');
+          writeFileSync('/tmp/qa-agreement.pdf',Buffer.from(pdfBase64,'base64'));
+          JS
+          pdftotext /tmp/qa-agreement.pdf /tmp/qa-agreement.txt
+          grep -Fq 'kevin@easternlightphoto.com' /tmp/qa-agreement.txt
+          ! grep -Fq 'kevincasciano.work@gmail.com' /tmp/qa-agreement.txt
+          echo 'Rendered agreement contains branded contact, excludes private signing inbox.'
       - name: Verify legacy redirect isolation
         run: |
           node --input-type=module <<'JS'
