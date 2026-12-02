@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: 8455d6b042785a42dfd8435d9ab1746f44574a3e
+          ref: 52eb96888d03eca86d78540b464790a740bbcae1
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -47,6 +47,20 @@ jobs:
           grep -Fq 'https://cal.com/easternlightphoto/' complimentary.mjs
           node --check booking-webhook.mjs
           node --test test/contract-workflow.test.mjs
+      - name: Verify legacy redirect isolation
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {legacyPublicRedirect as redirect} from './worker.mjs';
+          for (const host of ['longislandphotoco.com','www.longislandphotoco.com']) {
+            const r=redirect(new Request('https://'+host+'/booking/?session=headshots'));
+            assert.equal(r.status,301);
+            assert.equal(r.headers.get('location'),'https://easternlightphoto.com/booking/?session=headshots');
+            assert.equal(redirect(new Request('https://'+host+'/api/booking-webhook')),null);
+            assert.equal(redirect(new Request('https://'+host+'/api/stripe-balance-webhook',{method:'POST'})),null);
+          }
+          for (const host of ['easternlightphoto.com','demo.longislandphotoco.com','clients.easternlightphoto.com','admin.easternlightphoto.com']) assert.equal(redirect(new Request('https://'+host+'/')),null);
+          JS
       - name: Deploy public Worker only
         run: npx --yes wrangler@4 deploy
       - name: Verify live service catalog and booking choices
@@ -62,3 +76,21 @@ jobs:
           grep -q 'data-session="headshots"' /tmp/book.html
           grep -q 'data-session="commercial-half-day"' /tmp/book.html
           echo 'Retired services removed from production homepage and booking page.'
+      - name: Verify legacy live redirect and callback readiness
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            headers=$(curl -sS --max-time 15 -D - -o /dev/null 'https://longislandphotoco.com/booking/?session=headshots' || true)
+            if grep -qi '^location: https://easternlightphoto.com/booking/?session=headshots' <<< "$headers" && grep -qE '^HTTP/[0-9.]+ 301' <<< "$headers"; then break; fi
+            sleep 5
+          done
+          grep -qi '^location: https://easternlightphoto.com/booking/?session=headshots' <<< "$headers"
+          grep -qE '^HTTP/[0-9.]+ 301' <<< "$headers"
+          for host in longislandphotoco.com easternlightphoto.com; do
+            curl -fsS --max-time 20 "https://$host/api/booking-webhook" | jq -e '.ready==true'
+          done
+          for host in clients.easternlightphoto.com admin.easternlightphoto.com; do
+            curl -fsS --max-time 20 "https://$host/" -o /tmp/portal.html
+            grep -qi 'Eastern Light Photography' /tmp/portal.html
+          done
+          echo 'Legacy public route redirects; booking APIs and portals remain available.'
