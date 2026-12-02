@@ -18,27 +18,33 @@ jobs:
           set -euo pipefail
           test -n "$CF_TOKEN"
           api() {
-            curl --silent --show-error --fail-with-body -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/$1"
+            local output code; output=$(mktemp); code=$(curl -sS -o "$output" -w "%{http_code}" -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/$1"); if [[ "$code" != 200 ]]; then jq -r '.errors[]? | "Cloudflare error \(.code): \(.message)"' "$output" >&2; rm -f "$output"; return 1; fi; cat "$output"; rm -f "$output"
           }
+          echo "Preflight: retrieving old zone"
           old=$(api 'zones?name=longislandphotoco.com')
+          echo "Preflight: retrieving new zone"
           new=$(api 'zones?name=easternlightphoto.com')
           account=$(jq -er '.result[0].account.id' <<< "$old")
           zone=$(jq -er '.result[0].id' <<< "$new")
           echo "::add-mask::$account"
           echo "::add-mask::$zone"
           jq -e --arg account "$account" '.result|length==1 and .[0].account.id==$account and .[0].status=="active"' <<< "$new" >/dev/null
+          echo "Preflight: retrieving Worker bindings"
           domains=$(api "accounts/$account/workers/domains")
           jq -e '.result|any(.hostname=="longislandphotoco.com" and .service=="longislandphotoco")' <<< "$domains" >/dev/null
           existing=$(jq -r '.result[]|select(.hostname=="easternlightphoto.com")|.service' <<< "$domains")
           if [[ -n "$existing" ]]; then
             [[ "$existing" == "longislandphotoco" ]] || { echo "Conflicting Worker binding"; exit 1; }
           else
+            echo "Preflight: checking destination DNS records"
             dns=$(api "zones/$zone/dns_records?name=easternlightphoto.com")
             jq -e '.result|all(.type!="A" and .type!="AAAA" and .type!="CNAME")' <<< "$dns" >/dev/null || { echo "Conflicting apex DNS record; refusing replacement"; exit 1; }
             payload=$(jq -nc --arg zone "$zone" '{hostname:"easternlightphoto.com",service:"longislandphotoco",zone_id:$zone,enabled:true}')
+            echo "Write: attaching destination domain"
             result=$(curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' -d "$payload" "https://api.cloudflare.com/client/v4/accounts/$account/workers/domains")
             jq -e '.success==true and .result.hostname=="easternlightphoto.com" and .result.service=="longislandphotoco"' <<< "$result" >/dev/null
           fi
+          echo "Verify: checking both bindings"
           updated=$(api "accounts/$account/workers/domains")
           jq -e '.result|any(.hostname=="longislandphotoco.com" and .service=="longislandphotoco")' <<< "$updated" >/dev/null
           jq -e '.result|any(.hostname=="easternlightphoto.com" and .service=="longislandphotoco")' <<< "$updated" >/dev/null
