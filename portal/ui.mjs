@@ -441,7 +441,8 @@ const filters=[['active','Active galleries'],['all','All galleries'],['Draft','D
 let adminFilter='active',adminQuery='';
 async function adminInbox(after=null){
  const q=after?'?after='+encodeURIComponent(after):'';
- const {messages,next}=await api('/email'+q);
+ let data;try{data=await api('/email'+q)}catch(e){clear(hero('STUDIO / EMAIL','Business inbox.','Email connection needs attention.',[button('Gallery management',safeNavigate(adminHome),'secondary'),button('Retry',safeNavigate(()=>adminInbox()),'secondary')]),frame(notice(e.message,true),link('Open Resend inboxes','https://resend.com/inboxes','button secondary')));return}
+ const {messages,next}=data;
  const search=el('input',{type:'search',placeholder:'Search this page by sender or subject','aria-label':'Search email'}),rows=el('div',{});
  function render(){const term=search.value.toLowerCase();rows.replaceChildren(...messages.filter(m=>(m.from+' '+m.subject+' '+m.address).toLowerCase().includes(term)).map(m=>el('section',{class:'control-section'},el('h3',{},m.subject),el('p',{class:'muted'},m.from+' → '+m.address+' · '+day(m.created_at)),button('Read message',safeNavigate(()=>adminEmail(m.id)),'secondary'))));}
  search.addEventListener('input',render);render();
@@ -491,7 +492,7 @@ async function adminHome(){
  filter.addEventListener('change',render);search.addEventListener('input',render);render();
  const totals=storage||{bytes:galleries.reduce((n,g)=>n+(g.storage_bytes||0),0),photos:galleries.reduce((n,g)=>n+(g.photo_count||0),0),archived:galleries.filter(g=>g.archived_at).length};
  const newButton=button('New gallery',()=>{newGallery.open=true;newGallery.scrollIntoView({block:'start'});load.focus()},'inverse');
- clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('Email',safeNavigate(adminInbox),'secondary'),button('Delivery evidence',safeNavigate(adminAuditIndex),'secondary'),button('Discount codes',safeNavigate(adminDiscounts),'secondary'),button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
+ clear(hero('STUDIO / GALLERIES','Gallery management.','Your client projects, photography delivery and private storage.',[button('Email',safeNavigate(()=>adminInbox()),'secondary'),button('Delivery evidence',safeNavigate(adminAuditIndex),'secondary'),button('Discount codes',safeNavigate(adminDiscounts),'secondary'),button('PIN settings',safeNavigate(pinSetup),'secondary'),newButton]),
   frame(stats(stat('Galleries',galleries.length),stat('Stored photos',totals.photos),stat('Gallery storage',bytes(totals.bytes)),stat('Archived',totals.archived)),
    el('p',{class:'storage-note'},'Tracked portal storage includes originals, web-size copies, archives and tests; not the account-wide R2 bill.'),
    delivery_status&&delivery_status!=='configured'?notice(delivery_status==='paused'?'Live delivery is paused. Check the production delivery setting.':'Live delivery requires a Notion token and restricted live Stripe read key. No unpaid gallery will be released.',true):null,
