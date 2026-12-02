@@ -8,6 +8,14 @@ document.getElementById("session-meta").textContent=session.duration+" · "+sess
 document.getElementById("cal-fallback").href="https://cal.com/easternlightphoto/"+slug;
 document.querySelector('[data-session="'+slug+'"]').setAttribute("aria-current","true");
 Cal("init","booking",{origin:"https://app.cal.com"});
+// Cal reports a new booking submission; this is not proof of payment or owner confirmation.
+const trackedBookings=new Set();
+Cal.ns.booking("on",{action:"bookingSuccessfulV2",callback:(e)=>{
+ const uid=e?.detail?.data?.uid;
+ if(typeof uid!=="string"||!uid||trackedBookings.has(uid))return;
+ trackedBookings.add(uid);
+ window.lipcTrack?.("booking_submitted",{session_type:slug});
+}});
 Cal.ns.booking("inline",{elementOrSelector:"#cal-inline",calLink:"easternlightphoto/"+slug,config:{layout:"month_view",theme:"light",useSlotsViewOnSmallScreen:"true"}});
 Cal.ns.booking("ui",{theme:"light",layout:"month_view",hideEventTypeDetails:true,cssVarsPerTheme:{light:{"cal-brand":"#20231f"}}});
 
