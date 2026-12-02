@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: 562c22d91f307549e8ae019216be8d4165274057
+          ref: 30b42a64d36c2fb1605de250d702d7f6ece87d47
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -52,7 +52,7 @@ jobs:
             grep -Fq '#b89a65' "$file"
             ! grep -Eqi '#(e3e1d4|22241f|f1efe5|696c5e)' "$file"
           done
-          node --test contract-approval.test.mjs test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs test/inquiry-validation.test.mjs
+          node --test test/contract-approval-trigger.test.mjs contract-approval.test.mjs test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs test/inquiry-validation.test.mjs
       - name: Verify legacy redirect isolation
         run: |
           node --input-type=module <<'JS'
@@ -100,3 +100,8 @@ jobs:
             grep -qi 'Eastern Light Photography' /tmp/portal.html
           done
           echo 'Legacy public route redirects; booking APIs and portals remain available.'
+      - name: Verify live approval endpoint refuses unauthorized dispatch
+        run: |
+          set -euo pipefail
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST https://easternlightphoto.com/api/contract-approval)
+          test "$status" = 401
