@@ -54,14 +54,21 @@ jobs:
           done
       - uses: actions/checkout@v4
         with:
-          ref: 4b3edd5687fbd267ffc918f5240cdaf45fdf78b2
+          ref: 41cb346b8a4885c104e18ed69e14326d54eca1b5
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Test portal
         working-directory: portal
-        run: npm run build
+        run: |
+          npm run build
+          for file in worker.mjs mail-signature.mjs; do
+            grep -Fq '#262a30' "$file"
+            grep -Fq '#f7f3eb' "$file"
+            grep -Fq '#b89a65' "$file"
+            ! grep -Eqi '#(22241f|f1efe5|e3e1d4|242820|53694c)' "$file"
+          done
       - name: Deploy portal
         working-directory: portal
         env:
@@ -81,24 +88,10 @@ jobs:
           done
           test "$(curl -sS -o /dev/null -w '%{http_code}' https://admin.easternlightphoto.com/api/email)" = 401
           echo "Admin inbox is not accessible without an authenticated session."
-      - uses: actions/checkout@v4
-        with:
-          ref: bd908b20ea11888247e074f94b37db83e087c4b9
-          persist-credentials: false
-      - name: Build and deploy public website
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          npm install --ignore-scripts --no-audit --no-fund
-          npm run build
-          npx --yes wrangler@4 deploy
-      - name: Check Eastern Dawn production styles
+      - name: Check Eastern Dawn production portal styles
         run: |
           set -euo pipefail
           for host in clients.easternlightphoto.com admin.easternlightphoto.com; do
             curl --retry 5 --retry-all-errors --max-time 20 -fsS "https://$host/" -o /tmp/dawn-portal.html
             grep -qi '#262a30' /tmp/dawn-portal.html
           done
-          curl --retry 5 --retry-all-errors --max-time 20 -fsS "https://easternlightphoto.com/styles.css" -o /tmp/dawn-public.css
-          grep -qi '#262a30' /tmp/dawn-public.css
