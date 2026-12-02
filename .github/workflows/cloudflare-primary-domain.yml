@@ -54,7 +54,7 @@ jobs:
           done
       - uses: actions/checkout@v4
         with:
-          ref: 41cb346b8a4885c104e18ed69e14326d54eca1b5
+          ref: 738bc36cb21ad8362db65c323d96e93ddac2979b
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
