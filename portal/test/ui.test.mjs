@@ -60,7 +60,7 @@ function fixture(role,href='https://clients.easternlightphoto.com/'){
  return {main,body,views,requests,alerts,confirms}
 }
 test('editorial portal shell and both login roles use the branded layout and email flow',async()=>{
- assert.match(css,/LIPC editorial portal v2/);assert.match(css,/@media\(max-width:760px\)/);assert.match(shell('client'),/Client portal/);
+ assert.match(shell('client'),/<title>Client portal \| Eastern Light Photography<\/title>/);assert.match(css,/@media\(max-width:760px\)/);assert.match(shell('client'),/Client portal/);
  for(const role of ['admin','client']){
   const f=fixture(role);f.views.login();assert.ok(f.main.find(n=>n.className==='auth-layout'));
   assert.ok(f.main.find(n=>n.tag==='h1'&&n.textContent===(role==='admin'?'Your studio, in one place.':'Your photographs.')));

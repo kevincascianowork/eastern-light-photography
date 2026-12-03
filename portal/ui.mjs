@@ -5,7 +5,7 @@ export function shell(role){
 }
 export const css=`
 .email-body{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}
-/* LIPC editorial portal v2 — same palette and typography as the public site. */
+/* Eastern Light Photography portal styles. */
 :root{
  --ink:#262a30;--paper:#f7f3eb;--white:#fff;--muted:#515b62;--line:#ddd5c7;
  --gold:#b89a65;--dark:#343b42;--light:#ddd5c7;--error:#8b3d31;--gap:clamp(18px,2.5vw,32px);
