@@ -385,6 +385,7 @@ async function approvalGate(env,row,d,now){
 
 async function patchContract(env,row,properties){await notion(env,'pages/'+row.id,'PATCH',{properties});}
 function requiredSigners(doc,clientEmail,senderEmail){
+ if(!validEmail(clientEmail)||!validEmail(senderEmail))return false;
  const recipients=doc.recipients||[],fields=(doc.fields||[]).flat(Infinity);
  return recipients.length===2&&['1','2'].every((id,i)=>recipients.some(r=>String(r.id)===id&&r.email?.toLowerCase()===[clientEmail,senderEmail][i]?.toLowerCase())&&fields.some(f=>String(f.recipient_id)===id&&String(f.type).toLowerCase()==='signature'&&f.required===true));
 }
@@ -395,8 +396,7 @@ function brandedTestInvite(role,url){
 }
 async function sendTestInvites(env,doc,clientEmail){
  if(env.SIGNWELL_MODE!=='test'||doc.test_mode!==true||clientEmail!==env.SIGNWELL_TEST_EMAIL||!env.RESEND_API_KEY)throw Error('Test invitation configuration missing');
- const sender='longislandphotoco+photographer@gmail.com';
- if(!requiredSigners(doc,clientEmail,sender))throw Error('Test signatures not verified');
+ if(!requiredSigners(doc,clientEmail,env.SIGNWELL_SENDER_EMAIL))throw Error('Test signatures not verified');
  const invite=doc.recipients.map(r=>{let url;try{url=new URL(r.signing_url);}catch{throw Error('Missing test signing URL');}if(url.protocol!=='https:'||!['signwell.com','www.signwell.com'].includes(url.hostname)||url.username||url.password)throw Error('Invalid signing URL');return {id:String(r.id),email:r.email,url:url.href};});
  if(invite[0].url===invite[1].url)throw Error('Signing links must differ');
  for(const r of invite){const role=r.id==='1'?'Client':'Photographer';const reply=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'test-signwell-'+doc.id+'-'+r.id},body:JSON.stringify({from:'Eastern Light Photography <'+PHOTOGRAPHER_CONTACT_EMAIL+'>',to:[r.email],reply_to:PHOTOGRAPHER_CONTACT_EMAIL,subject:'TEST ONLY | Photography agreement — '+role+' signature required',...brandedTestInvite(role,r.url)}),signal:AbortSignal.timeout(10000)});if(!reply.ok)throw Error('Test invitation rejected '+reply.status);}
@@ -411,6 +411,7 @@ function draftApprovalValid(p,doc,finalHash,stored,mode,realTest){
 const draftSendBlocked=(note,now,valid)=>sendBlocked(note,now)&&!(note===APPROVAL_REVIEW&&valid);
 async function syncContract(env,row,now,mode){
  if(row.in_trash||row.archived)return;
+ const senderEmail=env.SIGNWELL_SENDER_EMAIL;
  let p=row.properties,d=contractData(p),final=finalContractData(p),id=swText(p,'Contract document ID'),note=swText(p,'Contract automation note'),state=p['Contract status']?.select?.name;
  const realTest=isRealSigningTest(p)&&mode==='test'&&env.SIGNWELL_TEST_EMAIL==='kevincatizone@gmail.com';
  const active=['Confirmed','Rescheduled'].includes(p['Booking status']?.select?.name)&&contractPaymentReady(p);
@@ -432,7 +433,11 @@ async function syncContract(env,row,now,mode){
   const termsMatch=stored.startsWith('v3:')?Boolean(finalHash&&stored===finalHash):Boolean(d&&stored===fingerprint(d));
   if(status==='completed'){
     // Provider completion means every required recipient signed. Revalidate the intended pair, not just the document ID.
-    if(state!=='Signed'&&(!(requiredSigners(doc,p['Client email']?.email,mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL)||(mode==='live'&&requiredSigners(doc,p['Client email']?.email,'longislandphotoco@gmail.com')))|| (mode==='live'&&doc.test_mode!==false))){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: completed document has unexpected recipients, required fields or test mode; signature not reconciled.')});return;}
+    // Only completed documents can reconcile against the photographer's former addresses.
+    const clientEmail=p['Client email']?.email;
+    const previousSigner=mode==='test'?'longislandphotoco+photographer@gmail.com':'longislandphotoco@gmail.com';
+    const expectedSigners=requiredSigners(doc,clientEmail,senderEmail)||requiredSigners(doc,clientEmail,previousSigner);
+    if(state!=='Signed'&&(!expectedSigners||(mode==='live'&&doc.test_mode!==false))){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: completed document has unexpected recipients, required fields or test mode; signature not reconciled.')});return;}
     if(state!=='Signed')await patchContract(env,row,{'Contract status':sel('Signed'),'Contract signed':date(new Date(doc.completed_at||now).toISOString()),'Contract automation note':rt('Completed in SignWell; signed PDF and audit trail retained under document ID.'),'Contract reviewed on':date(new Date(now).toISOString())});
     const base=p['Invoice base received']?.number,paidBalanceMatches=final&&p['Payment status']?.select?.name==='Paid in full'&&swText(p,'Stripe invoice ID')&&Number.isFinite(base)&&base>=final.deposit&&base<=final.received&&stored===await finalFingerprint({...final,received:base});
     if(!active||!(termsMatch||paidBalanceMatches))await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: signed agreement retained; booking/payment terms changed. Review amendment or cancellation in SignWell.')});
@@ -452,7 +457,7 @@ async function syncContract(env,row,now,mode){
     if(draftSendBlocked(note,Date.now(),approvalValid))return;
     if(mode==='live'&&(env.SIGNWELL_AGREEMENT_APPROVED!=='yes'||!String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim()))return;
     if(!approvalValid){await patchContract(env,row,{'Contract automation note':rt(APPROVAL_REVIEW),[APPROVED]:{checkbox:false}});return;}
-    if(!requiredSigners(doc,final.email,mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL)){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: missing required signature field or incorrect recipient; no agreement sent.')});return;}
+    if(!requiredSigners(doc,final.email,senderEmail)){await patchContract(env,row,{'Contract automation note':rt('REVIEW REQUIRED: missing required signature field or incorrect recipient; no agreement sent.')});return;}
     const fresh=await notion(env,'pages/'+row.id,'GET');const freshFinal=finalContractData(fresh.properties);
     if(fresh.in_trash||fresh.archived||!freshFinal||fresh.properties[APPROVED]?.checkbox!==true||await finalFingerprint(freshFinal)!==finalHash||swText(fresh.properties,APPROVAL_HASH)!==finalHash||swText(fresh.properties,'Contract document ID')!==id||!['Confirmed','Rescheduled'].includes(fresh.properties['Booking status']?.select?.name)||!contractPaymentReady(fresh.properties)||!draftApprovalValid(fresh.properties,doc,finalHash,stored,mode,realTest)||draftSendBlocked(swText(fresh.properties,'Contract automation note'),Date.now(),true))return;
     const attempt=(sendAttempt(swText(fresh.properties,'Contract automation note'))?.attempt||0)+1;
@@ -472,7 +477,6 @@ async function syncContract(env,row,now,mode){
  d=await approvalGate(env,row,final,now);if(!d)return;
  const paymentOrCompDate=p[isComplimentary(p)?'Complimentary approved on':'Deposit paid on']?.date?.start;
  if(mode==='live'&&(!Number.isFinite(Date.parse(env.SIGNWELL_LIVE_FROM))||Date.parse(paymentOrCompDate)<Date.parse(env.SIGNWELL_LIVE_FROM)||!Number.isFinite(Date.parse(paymentOrCompDate))))return;
- const senderEmail=mode==='test'?'longislandphotoco+photographer@gmail.com':env.SIGNWELL_SENDER_EMAIL;
  if(!validEmail(senderEmail)||senderEmail.toLowerCase()===d.email.toLowerCase())return;
  const photographerName=String(env.SIGNWELL_PHOTOGRAPHER_NAME||'').trim();
  if(!photographerName)return;

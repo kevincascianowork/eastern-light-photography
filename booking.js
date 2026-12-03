@@ -14,7 +14,7 @@ Cal.ns.booking("on",{action:"bookingSuccessfulV2",callback:(e)=>{
  const uid=e?.detail?.data?.uid;
  if(typeof uid!=="string"||!uid||trackedBookings.has(uid))return;
  trackedBookings.add(uid);
- window.lipcTrack?.("booking_submitted",{session_type:slug});
+ window.easternLightTrack?.("booking_submitted",{session_type:slug});
 }});
 Cal.ns.booking("inline",{elementOrSelector:"#cal-inline",calLink:"easternlightphoto/"+slug,config:{layout:"month_view",theme:"light",useSlotsViewOnSmallScreen:"true"}});
 Cal.ns.booking("ui",{theme:"light",layout:"month_view",hideEventTypeDetails:true,cssVarsPerTheme:{light:{"cal-brand":"#20231f"}}});

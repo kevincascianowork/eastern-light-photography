@@ -1,5 +1,6 @@
 /* Consent-based measurement; never forward contact or inquiry data. */
 (() => {
+// Keep the stored consent choice for returning visitors.
 const ID="G-DYSLK6GV0Z", KEY="lipc.analytics.v1";
 let active=false;
 const path=location.origin+location.pathname;
@@ -16,7 +17,7 @@ function activate(){
 }
 const allowed=new Set(["headshots","personal-branding","commercial-half-day","consultation"]);
 const events=new Set(["booking_click","booking_calendar_open","booking_submitted","generate_lead","inquiry_form_open"]);
-window.lipcTrack=(name,params={})=>{
+window.easternLightTrack=(name,params={})=>{
  if(!active||typeof window.gtag!=="function"||!events.has(name))return;
  const safe={page_location:path,page_referrer:ref};
  if(allowed.has(params.session_type))safe.session_type=params.session_type;
@@ -27,12 +28,12 @@ document.addEventListener("click",e=>{
  const u=new URL(a.href,location.origin);
  if(u.origin===location.origin&&u.pathname==="/booking/"){
   const session=u.searchParams.get("session");
-  window.lipcTrack("booking_click",allowed.has(session)?{session_type:session}:{});
+  window.easternLightTrack("booking_click",allowed.has(session)?{session_type:session}:{});
  }else if(u.hostname==="cal.com"&&u.pathname.startsWith("/easternlightphoto/")){
   const session=u.pathname.split("/")[2];
-  window.lipcTrack("booking_calendar_open",allowed.has(session)?{session_type:session}:{});
+  window.easternLightTrack("booking_calendar_open",allowed.has(session)?{session_type:session}:{});
  }else if(u.hostname==="motionoftheotion.notion.site" && u.pathname.includes("426985ec6c4181649a2fe4724df2f705")){
-  window.lipcTrack("inquiry_form_open");
+  window.easternLightTrack("inquiry_form_open");
  }
 });
 const panel=document.createElement("section");panel.className="analytics-consent";panel.hidden=true;panel.setAttribute("aria-label","Analytics preferences");
