@@ -1,2 +1,5 @@
-# Long Island Photo Co.
-Cloudflare Workers deployment. Run `npm run build` to produce `dist`. The custom form posts to `/api/inquiry`, which creates a row in Notion using `NOTION_TOKEN` (Cloudflare secret) and the configured `NOTION_DATA_SOURCE_ID`. Until that secret is configured, the public Notion embed remains visible. Never commit the token. Verify a real test submission after activation.
+# Eastern Light Photography rebrand archive
+
+This branch records the December 1, 2026 website rebrand. Its files and contact details document that point in time. The original snapshot is commit `77b2c82899d2f5a5dbde13425bee004d65babc38`.
+
+Use the `main` branch for the current public website and `client-portal` for the client and studio portals. The current public site is [easternlightphoto.com](https://easternlightphoto.com).
