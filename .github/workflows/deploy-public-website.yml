@@ -25,7 +25,7 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: 868aaa682329dc1c70dd60f5136d3466ecbc3bb1
+          ref: 144a57aea37a085713f6effb42f1986c856e901b
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -53,7 +53,8 @@ jobs:
             grep -Fq '#b89a65' "$file"
             ! grep -Eqi '#(e3e1d4|22241f|f1efe5|696c5e)' "$file"
           done
-          node --test test/complimentary-pending-booking.test.mjs test/contract-approval-trigger.test.mjs contract-approval.test.mjs test/contract-workflow.test.mjs test/inquiry-notifications.test.mjs test/inquiry-validation.test.mjs
+          node --test
+          cmp dist/eastern-light-photography-social.png dist/social-preview.png
       - name: Verify rendered agreement business contact
         run: |
           set -euo pipefail
@@ -101,6 +102,25 @@ jobs:
           grep -q 'data-session="headshots"' /tmp/book.html
           grep -q 'data-session="commercial-half-day"' /tmp/book.html
           echo 'Retired services removed from production homepage and booking page.'
+      - name: Verify published sharing artwork and metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          site=https://easternlightphoto.com
+          image=eastern-light-photography-social.png
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 15 "$site/" -o /tmp/share-home.html &&
+               grep -Fq "property=\"og:image\" content=\"$site/$image\"" /tmp/share-home.html &&
+               curl -fsS --max-time 15 "$site/$image" -o /tmp/current-share.png &&
+               cmp -s "dist/$image" /tmp/current-share.png &&
+               curl -fsS --max-time 15 "$site/social-preview.png" -o /tmp/previous-share.png &&
+               cmp -s "dist/$image" /tmp/previous-share.png; then
+              echo 'Both published image URLs serve the updated artwork.'
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
       - name: Verify legacy live redirect and callback readiness
         run: |
           set -euo pipefail

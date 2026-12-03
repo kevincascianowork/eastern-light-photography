@@ -54,7 +54,7 @@ jobs:
           done
       - uses: actions/checkout@v4
         with:
-          ref: 738bc36cb21ad8362db65c323d96e93ddac2979b
+          ref: 2262033676f1b6ddb5fa6bf2b551f9c6bb6b0cac
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -88,11 +88,16 @@ jobs:
           done
           test "$(curl -sS -o /dev/null -w '%{http_code}' https://admin.easternlightphoto.com/api/email)" = 401
           echo "Admin inbox is not accessible without an authenticated session."
-      - name: Check Eastern Dawn production portal styles
+      - name: Check Eastern Light production portal styles
         run: |
           set -euo pipefail
           for host in clients.easternlightphoto.com admin.easternlightphoto.com; do
-            curl --retry 5 --retry-all-errors --max-time 20 -fsS "https://$host/portal.css" -o /tmp/dawn-portal.css
-            grep -qi '#262a30' /tmp/dawn-portal.css
-            grep -qi '#b89a65' /tmp/dawn-portal.css
+            for attempt in {1..12}; do
+              if curl -fsS --max-time 15 "https://$host/portal.css" -o /tmp/eastern-light-portal.css &&
+                 grep -Fq 'Eastern Light Photography portal styles' /tmp/eastern-light-portal.css; then break; fi
+              sleep 5
+            done
+            grep -Fq 'Eastern Light Photography portal styles' /tmp/eastern-light-portal.css
+            grep -qi '#262a30' /tmp/eastern-light-portal.css
+            grep -qi '#b89a65' /tmp/eastern-light-portal.css
           done
