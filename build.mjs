@@ -1,7 +1,7 @@
 import {mkdir,copyFile,rm,readFile,writeFile} from 'node:fs/promises';await rm('dist',{recursive:true,force:true});await mkdir('dist',{recursive:true});for(const f of ['index.html','styles.css','script.js','booking.js','analytics.js','favicon.svg','robots.txt','sitemap.xml','portrait.webp','eastern-light-photography-social.png','_redirects'])await copyFile(f,'dist/'+f);
 // Older shares still request the original image URL.
 await copyFile('eastern-light-photography-social.png', 'dist/social-preview.png');
-for (const page of ["portraits","commercial","booking","booking/confirmation","suffolk-county","nassau-county"]){await mkdir('dist/'+page,{recursive:true});await copyFile(page+'/index.html','dist/'+page+'/index.html');}
+for (const page of ["portraits","commercial","booking","booking/confirmation","suffolk-county","nassau-county","test"]){await mkdir('dist/'+page,{recursive:true});await copyFile(page+'/index.html','dist/'+page+'/index.html');}
 
 // Version the tracker and its callers together.
 import {createHash} from 'node:crypto';
