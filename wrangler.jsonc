@@ -28,6 +28,14 @@
         "limit": 3,
         "period": 60
       }
+    },
+    {
+      "name": "INQUIRY_IP_LIMIT",
+      "namespace_id": "30513",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
     }
   ],
   "triggers": {
@@ -49,6 +57,10 @@
       {
         "name": "CONTRACT_DISPATCH",
         "class_name": "ContractDispatchCoordinator"
+      },
+      {
+        "name": "INQUIRY_INTAKE",
+        "class_name": "InquiryIntake"
       }
     ]
   },
@@ -63,6 +75,12 @@
       "tag": "contract-dispatch-v1",
       "new_sqlite_classes": [
         "ContractDispatchCoordinator"
+      ]
+    },
+    {
+      "tag": "inquiry-intake-v1",
+      "new_sqlite_classes": [
+        "InquiryIntake"
       ]
     }
   ],

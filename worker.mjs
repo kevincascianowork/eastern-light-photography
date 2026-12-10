@@ -1,3 +1,4 @@
+import {InquiryIntake,reserveInquiry} from './inquiry-intake.mjs';
 import {pollInquiryNotifications} from './inquiry-notifications.mjs';
 import {issueComplimentary} from './complimentary.mjs';
 import {bookingWebhook,sendDueReminders,syncContracts,contractApprovalWebhook,ContractDispatchCoordinator,issueBookingDiscount,trySyncInquiryClient,inquiryDisposition} from './booking-webhook.mjs';
@@ -26,14 +27,21 @@ async function saveInquiry(request,env,ctx){
     if(data.get('website')||!name||name.length>120||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||/[\r\n]/.test(email)||!SERVICES.has(service)||!message||message.length>5000)return respond({ok:false,code:'INVALID_FIELDS'},400);
     if(phone.length>40||(phone&&(!/^[\d+().\s#xX-]+$/.test(phone)||phone.replace(/\D/g,'').length<7)))return respond({ok:false,code:'INVALID_PHONE'},400);
     if(!env.NOTION_TOKEN)return respond({ok:false,code:'NOTION_CONFIGURATION_REQUIRED'},503);
+    if(env.INQUIRY_IP_LIMIT){
+      const address=request.headers.get('CF-Connecting-IP');
+      if(!address||!(await env.INQUIRY_IP_LIMIT.limit({key:address})).success)
+        return respond({ok:false,code:'INQUIRY_RATE_LIMIT'},429);
+    }
     const disposition=inquiryDisposition(message);
+    const release=env.INQUIRY_INTAKE?await reserveInquiry(env.INQUIRY_INTAKE,[email,service,message]):undefined;
+    if(release===null)return respond({ok:true});
     const reply=await fetch('https://api.notion.com/v1/pages',{
       method:'POST',headers:{Authorization:'Bearer '+env.NOTION_TOKEN,'Notion-Version':'2025-09-03','Content-Type':'application/json'},
       body:JSON.stringify({parent:{type:'data_source_id',data_source_id:env.NOTION_DATA_SOURCE_ID},properties:{
         Name:{title:richText(name)},Email:{email},...(phone?{Phone:{phone_number:phone}}:{}),Service:{select:{name:service}},Message:{rich_text:richText(message)},Status:{select:{name:disposition==='solicitation'?'Closed':'New'}},...(disposition==='solicitation'?{Solicitation:{checkbox:true}}:{})
       }}),signal:AbortSignal.timeout(15000)
     });
-    if(!reply.ok){console.error('Notion inquiry failed:',reply.status);return respond({ok:false,code:reply.status===401||reply.status===403||reply.status===404?'NOTION_ACCESS_REQUIRED':'NOTION_SAVE_FAILED'},502);}
+    if(!reply.ok){if(reply.status<500&&reply.status!==408)await release?.();console.error('Notion inquiry failed:',reply.status);return respond({ok:false,code:reply.status===401||reply.status===403||reply.status===404?'NOTION_ACCESS_REQUIRED':'NOTION_SAVE_FAILED'},502);}
     const saved=await reply.json();
     if(disposition!=='solicitation')ctx.waitUntil(trySyncInquiryClient(env,saved));
     return respond({ok:true});
@@ -68,7 +76,7 @@ async function marketingUnsubscribe(request,env){
 }
 
 export function legacyPublicRedirect(request){const url=new URL(request.url);if(!['longislandphotoco.com','www.longislandphotoco.com'].includes(url.hostname)||!['GET','HEAD'].includes(request.method)||url.pathname==='/api'||url.pathname.startsWith('/api/'))return null;url.protocol='https:';url.host='easternlightphoto.com';url.port='';return Response.redirect(url.href,301);}
-export {ContractDispatchCoordinator};
+export {ContractDispatchCoordinator,InquiryIntake};
 export default {async fetch(request,env,ctx){const redirect=legacyPublicRedirect(request);if(redirect)return redirect;const path=new URL(request.url).pathname;if(path==='/api/contract-approval'||path==='/api/contract-approval/')return contractApprovalWebhook(request,env,ctx);if(path==='/api/marketing-unsubscribe'||path==='/api/marketing-unsubscribe/')return marketingUnsubscribe(request,env);if(path==='/api/booking-discount'||path==='/api/booking-discount/')return issueBookingDiscount(request,env);if(path==='/api/complimentary-code'||path==='/api/complimentary-code/')return issueComplimentary(request,env);if(path==='/api/stripe-balance-webhook'||path==='/api/stripe-balance-webhook/')return stripeBalanceWebhook(request,env);if(path==='/api/booking-webhook'||path==='/api/booking-webhook/')return bookingWebhook(request,env);if(path==='/api/inquiry'||path==='/api/inquiry/'){if(request.method==='GET')return respond({ready:Boolean(env.NOTION_TOKEN&&env.NOTION_DATA_SOURCE_ID)});if(request.method!=='POST')return respond({ok:false},405);return saveInquiry(request,env,ctx);}return env.ASSETS.fetch(request);},async scheduled(controller,env,ctx){const now=controller.scheduledTime;const tasks=new Date(now).getUTCMinutes()%15===0?[sendDueReminders(env,now),syncBalanceInvoices(env,now),...(new Date(now).getUTCMinutes()===0?[auditBalanceInvoices(env,now)]:[])]:[syncContracts(env,now,true)];tasks.push(pollInquiryNotifications(env,confirmation,inquiryDisposition,now));ctx.waitUntil(Promise.allSettled(tasks).then(results=>{if(results.some(r=>r.status==='rejected'))console.error('Scheduled job failed');}));}};
 
 export {ComplimentaryAuthorizations} from './complimentary.mjs';
