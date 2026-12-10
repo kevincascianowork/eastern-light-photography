@@ -27,6 +27,9 @@ async function saveInquiry(request,env,ctx){
     if(data.get('website')||!name||name.length>120||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||/[\r\n]/.test(email)||!SERVICES.has(service)||!message||message.length>5000)return respond({ok:false,code:'INVALID_FIELDS'},400);
     if(phone.length>40||(phone&&(!/^[\d+().\s#xX-]+$/.test(phone)||phone.replace(/\D/g,'').length<7)))return respond({ok:false,code:'INVALID_PHONE'},400);
     if(!env.NOTION_TOKEN)return respond({ok:false,code:'NOTION_CONFIGURATION_REQUIRED'},503);
+    // The current spam campaign rotates recipient addresses but reuses these contact details.
+    if(name.normalize('NFKC').toLowerCase()==='robertedger'&&/^(?:541137|545437|115437)(?:111|541)$/.test(phone.replace(/\D/g,'')))
+      return respond({ok:false,code:'INVALID_FIELDS'},400);
     if(env.INQUIRY_IP_LIMIT){
       const address=request.headers.get('CF-Connecting-IP');
       if(!address||!(await env.INQUIRY_IP_LIMIT.limit({key:address})).success)
